@@ -29,8 +29,11 @@ function StatusBadge({ status }: { status: ProductRecord["status"] }) {
   return <span className={`rounded-full px-3 py-1 text-xs font-semibold ${styles[status]}`}>{t(statusKey(status))}</span>;
 }
 
+const PAGE_SIZE = 10;
+
 export default function Products() {
   const [filter, setFilter] = useState("all");
+  const [page, setPage] = useState(1);
   const [products, setProducts] = useState<ProductRecord[]>([]);
   const [topUpProduct, setTopUpProduct] = useState<ProductRecord | null>(null);
   const [error, setError] = useState("");
@@ -57,6 +60,10 @@ export default function Products() {
     if (filter === "draft") return p.status === "draft";
     return true;
   });
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const currentPage = Math.min(page, totalPages);
+  const paged = filtered.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const filters = [
     { id: "all", labelKey: "all", count: products.length },
@@ -105,7 +112,10 @@ export default function Products() {
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setFilter(f.id)}
+                onClick={() => {
+                  setFilter(f.id);
+                  setPage(1);
+                }}
                 className={`rounded-full px-4 py-1.5 text-sm font-medium transition-colors ${
                   filter === f.id ? "bg-seller-navy text-white" : "bg-[#F1F4F8] text-seller-ink hover:bg-[#E6EAF2]"
                 }`}
@@ -128,7 +138,7 @@ export default function Products() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((p) => (
+                {paged.map((p) => (
                   <tr key={p.id} className="border-t border-[#F1F4F8]">
                     <td className="px-4 py-4">
                       <div className="flex items-center gap-3">
@@ -183,7 +193,12 @@ export default function Products() {
             </table>
           </div>
 
-          <Pagination summary={`${t("seller.showing")} 1-${filtered.length} ${t("of")} ${filtered.length} ${t("seller.products")}`} />
+          <Pagination
+            summary={`${t("seller.showing")} ${filtered.length ? (currentPage - 1) * PAGE_SIZE + 1 : 0}-${Math.min(currentPage * PAGE_SIZE, filtered.length)} ${t("of")} ${filtered.length} ${t("seller.products")}`}
+            page={currentPage}
+            totalPages={totalPages}
+            onPageChange={setPage}
+          />
         </div>
       </div>
 

@@ -200,18 +200,20 @@ const auth = {
         method: "POST",
         body: JSON.stringify({ email }),
       });
-      if (!ok) return { data: {}, error: errorOf(payload, "Email tidak terdaftar.") };
-      return { data: {}, error: null as ShimError };
+      if (!ok) return { data: { token: null }, error: errorOf(payload, "Gagal mengirim tautan reset.") };
+      // Saat provider email belum dikonfigurasi, backend mengembalikan token
+      // untuk alur lokal. Saat email aktif, token hanya dikirim ke email.
+      return { data: { token: payload.devToken ?? null }, error: null as ShimError };
     } catch {
       return { data: {}, error: { message: "Backend tidak dapat dihubungi." } };
     }
   },
 
-  async resetPassword({ email, password }: { email: string; password: string }) {
+  async resetPassword({ email, password, token }: { email: string; password: string; token?: string }) {
     try {
       const { ok, payload } = await request("/api/auth/reset-password", {
         method: "POST",
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, token }),
       });
       if (!ok) return { data: {}, error: errorOf(payload, "Gagal mengganti password.") };
       return { data: {}, error: null as ShimError };

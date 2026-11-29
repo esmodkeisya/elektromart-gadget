@@ -11,6 +11,28 @@ function signToken(userId) {
   return jwt.sign({ sub: userId }, SECRET, { expiresIn: EXPIRES_IN });
 }
 
+const RESET_PURPOSE = "password-reset";
+const RESET_EXPIRES_IN = process.env.JWT_RESET_EXPIRES_IN || "1h";
+
+// Token reset sengaja diberi `purpose` agar tidak bisa dipakai sebagai token sesi.
+function signResetToken(userId, version = 0) {
+  return jwt.sign(
+    { sub: userId, purpose: RESET_PURPOSE, ver: Number(version) || 0 },
+    SECRET,
+    { expiresIn: RESET_EXPIRES_IN },
+  );
+}
+
+function verifyResetToken(token) {
+  try {
+    const payload = jwt.verify(String(token || ""), SECRET);
+    if (payload?.purpose !== RESET_PURPOSE || !payload.sub) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
 function extractToken(req) {
   const header = req.headers.authorization || "";
   return header.startsWith("Bearer ") ? header.slice(7) : "";
@@ -30,6 +52,8 @@ async function loadContext(req, token) {
   let payload;
   try {
     payload = jwt.verify(token, SECRET);
+    // Token reset password bukan token login.
+    if (payload?.purpose) return false;
   } catch {
     return false;
   }
@@ -74,4 +98,14 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { signToken, requireUser, requireRole, optionalUser, publicUser, extractToken, SECRET };
+module.exports = {
+  signToken,
+  signResetToken,
+  verifyResetToken,
+  requireUser,
+  requireRole,
+  optionalUser,
+  publicUser,
+  extractToken,
+  SECRET,
+};

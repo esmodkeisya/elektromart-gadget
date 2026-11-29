@@ -18,7 +18,6 @@ import { useLanguage } from "@/lib/i18n";
 import { api, type OrderRecord } from "@/lib/api";
 import { formatRupiah } from "@/lib/data";
 import ProductThumb from "@/components/ProductThumb";
-import TopBar from "../components/TopBar";
 
 type TabId = "all" | "unpaid" | "need_ship" | "shipped" | "done" | "cancelled";
 
@@ -426,8 +425,6 @@ export default function Orders() {
 
   return (
     <div className="flex-1 bg-seller-canvas md:overflow-y-auto">
-      <TopBar placeholder={t("seller.searchOrdersBuyers")} />
-
       <div className="px-4 pb-10 pt-4 sm:px-6 lg:px-8">
         <div className="mb-6">
           <h1 className="text-2xl font-bold tracking-tight text-seller-ink sm:text-[28px]">{t("seller.orderManagement")}</h1>

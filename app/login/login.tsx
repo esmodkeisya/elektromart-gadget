@@ -38,7 +38,7 @@ export default function LoginPage() {
     }
 
     setIsSubmitting(true);
-    const { error } = await localAuth.auth.resetPasswordForEmail(email, {
+    const { data, error } = await localAuth.auth.resetPasswordForEmail(email, {
       redirectTo: `${process.env.NEXT_PUBLIC_SITE_URL || window.location.origin}/reset-password`,
     });
     setIsSubmitting(false);
@@ -50,7 +50,9 @@ export default function LoginPage() {
 
     setForgotMessage(t("auth.resetLinkSent"));
     window.setTimeout(() => {
-      router.push(`/reset-password?email=${encodeURIComponent(email)}`);
+      const params = new URLSearchParams({ email });
+      if (data.token) params.set("token", data.token);
+      router.push(`/reset-password?${params.toString()}`);
     }, 800);
   };
 

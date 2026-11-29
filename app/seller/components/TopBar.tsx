@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Bell, CheckCircle2, Loader2 } from "lucide-react";
+import { AlertTriangle, Bell, CheckCircle2, Loader2, Menu, X } from "lucide-react";
 import { useLanguage } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import LanguageSwitcher from "@/components/LanguageSwitcher";
 import SellerAvatar from "./SellerAvatar";
 
 interface TopBarProps {
-  placeholder?: string;
-  variant?: "bar" | "inline";
+  title: string;
+  drawerOpen: boolean;
+  onMenuClick: () => void;
+  menuButtonRef?: RefObject<HTMLButtonElement>;
 }
 
 type AppNotification = {
@@ -27,7 +29,7 @@ type AppNotification = {
 
 const SEEN_KEY = "elektromart-seller-orders-seen";
 
-export default function TopBar({ variant = "bar" }: TopBarProps) {
+export default function TopBar({ title, drawerOpen, onMenuClick, menuButtonRef }: TopBarProps) {
   const router = useRouter();
   const { t, language } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -98,14 +100,21 @@ export default function TopBar({ variant = "bar" }: TopBarProps) {
   };
 
   return (
-    <header
-      className={
-        variant === "inline"
-          ? "flex items-center justify-end gap-3 pr-3"
-          : "flex items-center justify-end gap-4 px-4 pb-1 pt-2 sm:px-6 md:px-8 md:pt-6"
-      }
-    >
-      <div className="hidden md:block">
+    <header className="sticky top-0 z-40 flex items-center gap-2 border-b border-[#E8ECF3] bg-white/95 px-3 py-2 backdrop-blur sm:px-6 lg:px-8 lg:py-3">
+      <button
+        ref={menuButtonRef}
+        type="button"
+        onClick={onMenuClick}
+        aria-label={drawerOpen ? "Tutup menu" : "Buka menu"}
+        aria-expanded={drawerOpen}
+        className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-seller-ink hover:bg-seller-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange lg:hidden"
+      >
+        {drawerOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+      </button>
+
+      <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-seller-ink sm:text-base">{title}</h1>
+
+      <div className="hidden lg:block">
         <LanguageSwitcher variant="light" />
       </div>
       <div className="relative" ref={wrapperRef}>
@@ -113,18 +122,19 @@ export default function TopBar({ variant = "bar" }: TopBarProps) {
           type="button"
           onClick={toggleNotifications}
           aria-label={t("seller.notifications")}
-          className="relative text-seller-ink"
+          aria-expanded={open}
+          className="relative flex h-11 w-11 items-center justify-center rounded-full text-seller-ink hover:bg-seller-canvas focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange"
         >
           <Bell size={20} strokeWidth={1.7} />
           {unread > 0 && (
-            <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-seller-orange px-1 text-[10px] font-bold text-white">
+            <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-seller-orange px-1 text-[10px] font-bold text-white">
               {unread > 9 ? "9+" : unread}
             </span>
           )}
         </button>
 
         {open && (
-          <div className="absolute right-0 top-9 z-50 w-[min(20rem,calc(100vw-4rem))] overflow-hidden rounded-2xl border border-[#E8ECF3] bg-white shadow-xl">
+          <div className="absolute right-0 top-11 z-50 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[#E8ECF3] bg-white shadow-xl">
             <div className="border-b border-[#EEF1F6] px-4 py-3 text-sm font-bold text-seller-ink">
               {t("seller.notifications")}
             </div>
@@ -172,7 +182,12 @@ export default function TopBar({ variant = "bar" }: TopBarProps) {
           </div>
         )}
       </div>
-      <button type="button" onClick={() => router.push("/seller/profile")} aria-label={t("seller.openStoreProfile")} className="hidden md:block">
+      <button
+        type="button"
+        onClick={() => router.push("/seller/profile")}
+        aria-label={t("seller.openStoreProfile")}
+        className="hidden rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange lg:block"
+      >
         <SellerAvatar />
       </button>
     </header>

@@ -8,7 +8,15 @@ require("dotenv").config({ path: path.resolve(__dirname, "../../.env") });
 require("dotenv").config({ path: path.resolve(__dirname, "../.env") });
 
 const { prisma } = require("./prisma");
-const { signToken, requireUser, requireRole, optionalUser, publicUser } = require("./auth");
+const {
+  signToken,
+  signResetToken,
+  verifyResetToken,
+  requireUser,
+  requireRole,
+  optionalUser,
+  publicUser,
+} = require("./auth");
 const {
   SHIPPING_SERVICES,
   getService,
@@ -690,12 +698,13 @@ const PROFILE_FIELDS = [
   "operating_hours",
 ];
 
-function buildProfileData(body, { partial } = {}) {
+function buildProfileData(body, { partial, allowRole = false } = {}) {
   const data = {};
   for (const key of PROFILE_FIELDS) {
     if (body[key] === undefined) continue;
     if (key === "role") {
-      if (["buyer", "seller", "admin"].includes(body.role)) data.role = body.role;
+      // Role hanya bisa diubah admin lewat endpoint /api/users.
+      if (allowRole && ["buyer", "seller", "admin"].includes(body.role)) data.role = body.role;
       continue;
     }
     if (key === "operating_hours") {
@@ -707,6 +716,11 @@ function buildProfileData(body, { partial } = {}) {
   if (body.date_of_birth !== undefined) data.date_of_birth = toDate(body.date_of_birth);
   if (!partial) data.updated_at = new Date();
   return data;
+}
+
+function canManageProfile(req, id) {
+  if (!id) return false;
+  return req.user?.id === id || req.profile?.role === "admin";
 }
 
 const DEFAULT_CATEGORIES = [
@@ -782,27 +796,65 @@ const uploadRoot = path.resolve(__dirname, "../uploads");
 fs.mkdirSync(uploadRoot, { recursive: true });
 const ALLOWED_BUCKETS = ["avatars", "products", "chat-files", "reviews"];
 
+const ALLOWED_UPLOAD_MIME = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "application/pdf",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/plain",
+]);
+
+// Buang segment "..", slash awal, dan null byte agar path tidak bisa keluar bucket.
+function safeUploadPath(raw, fallback) {
+  const segments = String(raw || fallback || "file")
+    .replace(/\\/g, "/")
+    .replace(/\0/g, "")
+    .split("/")
+    .filter((segment) => segment && segment !== "." && segment !== "..");
+  return segments.join("/") || "file";
+}
+
 const storage = multer.diskStorage({
   destination(req, file, cb) {
-    const bucket = ALLOWED_BUCKETS.includes(req.body.bucket) ? req.body.bucket : "misc";
-    const rel = String(req.body.path || file.originalname || "file").replace(/\\/g, "/");
+    const bucket = ALLOWED_BUCKETS.includes(req.body?.bucket) ? req.body.bucket : "misc";
+    const rel = safeUploadPath(req.body?.path || file.originalname, "file");
     const dir = path.join(uploadRoot, bucket, path.dirname(rel));
     fs.mkdirSync(dir, { recursive: true });
     cb(null, dir);
   },
   filename(req, file, cb) {
-    const rel = String(req.body.path || file.originalname || "file").replace(/\\/g, "/");
+    const rel = safeUploadPath(req.body?.path || file.originalname, "file");
     cb(null, path.basename(rel));
   },
 });
-const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 } });
+const upload = multer({
+  storage,
+  limits: { fileSize: 15 * 1024 * 1024 },
+  fileFilter(_req, file, cb) {
+    if (!ALLOWED_UPLOAD_MIME.has(file.mimetype)) {
+      return cb(new Error("Tipe file tidak didukung."));
+    }
+    cb(null, true);
+  },
+});
 
 app.use("/uploads", express.static(uploadRoot));
 
-app.post("/api/upload", requireUser, upload.single("file"), (req, res) => {
+const handleUpload = (req, res, next) =>
+  upload.single("file")(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message || "Upload gagal." });
+    next();
+  });
+
+app.post("/api/upload", requireUser, handleUpload, (req, res) => {
   if (!req.file) return res.status(400).json({ error: "File tidak ditemukan." });
-  const bucket = ALLOWED_BUCKETS.includes(req.body.bucket) ? req.body.bucket : "misc";
-  const rel = String(req.body.path || req.file.filename).replace(/\\/g, "/");
+  const bucket = ALLOWED_BUCKETS.includes(req.body?.bucket) ? req.body.bucket : "misc";
+  const rel = safeUploadPath(req.body?.path || req.file.filename, "file");
   res.status(201).json({ path: rel, url: `${apiBaseUrl}/uploads/${bucket}/${rel}` });
 });
 
@@ -820,7 +872,9 @@ app.post("/api/auth/register", async (req, res) => {
   }
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) return res.status(400).json({ error: "Email sudah terdaftar." });
-  const role = ["buyer", "seller", "admin"].includes(meta.role) ? meta.role : "buyer";
+  // Registrasi publik hanya boleh membuat buyer/seller. Role admin tidak boleh
+  // ditentukan oleh klien; admin dibuat/ diubah melalui endpoint /api/users.
+  const role = meta.role === "seller" ? "seller" : "buyer";
   const password_hash = await bcrypt.hash(password, 10);
   const user = await prisma.user.create({
     data: {
@@ -887,26 +941,67 @@ app.post("/api/auth/update", requireUser, async (req, res) => {
   res.json({ user: publicUser(user) });
 });
 
+const RESET_EMAIL_API_URL = String(process.env.RESET_EMAIL_API_URL || "").trim();
+const RESET_EMAIL_API_TOKEN = String(process.env.RESET_EMAIL_API_TOKEN || "").trim();
+
 app.post("/api/auth/forgot-password", async (req, res) => {
   const email = String((req.body || {}).email || "").trim().toLowerCase();
   if (!email) return res.status(400).json({ error: "Email wajib diisi." });
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) return res.status(404).json({ error: "Email tidak terdaftar." });
-  res.json({ ok: true });
+  // Jangan beri tahu apakah email terdaftar atau tidak.
+  if (!user) return res.json({ ok: true });
+  const version = Number(user.user_metadata?.pwd_version || 0);
+  const token = signResetToken(user.id, version);
+  const siteUrl = String(process.env.NEXT_PUBLIC_SITE_URL || `${req.protocol}://${req.get("host")}`).replace(/\/$/, "");
+  const resetUrl = `${siteUrl}/reset-password?email=${encodeURIComponent(email)}&token=${encodeURIComponent(token)}`;
+
+  if (RESET_EMAIL_API_URL) {
+    try {
+      const headers = { "Content-Type": "application/json" };
+      if (RESET_EMAIL_API_TOKEN) headers.Authorization = `Bearer ${RESET_EMAIL_API_TOKEN}`;
+      const sent = await fetch(RESET_EMAIL_API_URL, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ to: email, token, url: resetUrl }),
+      });
+      if (!sent.ok) throw new Error(`Email API ${sent.status}`);
+    } catch (err) {
+      console.warn("Gagal mengirim email reset:", err.message);
+      return res.status(502).json({ error: "Email reset belum dapat dikirim. Coba lagi nanti." });
+    }
+    return res.json({ ok: true });
+  }
+
+  // Mode lokal (belum ada provider email): token dikembalikan ke klien supaya
+  // alur reset tetap bisa diuji. Jangan pakai mode ini di produksi.
+  res.json({ ok: true, devToken: token, resetUrl });
 });
 
 app.post("/api/auth/reset-password", async (req, res) => {
   const body = req.body || {};
   const email = String(body.email || "").trim().toLowerCase();
   const password = String(body.password || "");
+  const token = String(body.token || "");
   if (!email || password.length < 6) {
     return res.status(400).json({ error: "Email dan password baru (min. 6 karakter) wajib diisi." });
   }
+  if (!token) return res.status(400).json({ error: "Token reset wajib diisi." });
+  const payload = verifyResetToken(token);
+  if (!payload) return res.status(400).json({ error: "Token reset tidak valid atau sudah kedaluwarsa." });
   const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) return res.status(404).json({ error: "Email tidak terdaftar." });
+  if (!user || user.id !== payload.sub) {
+    return res.status(400).json({ error: "Token reset tidak cocok dengan email ini." });
+  }
+  const version = Number(user.user_metadata?.pwd_version || 0);
+  if (Number(payload.ver || 0) !== version) {
+    return res.status(400).json({ error: "Token reset sudah pernah dipakai." });
+  }
   await prisma.user.update({
     where: { id: user.id },
-    data: { password_hash: await bcrypt.hash(password, 10) },
+    data: {
+      password_hash: await bcrypt.hash(password, 10),
+      user_metadata: { ...(user.user_metadata || {}), pwd_version: version + 1 },
+    },
   });
   res.json({ ok: true });
 });
@@ -915,26 +1010,29 @@ app.post("/api/auth/reset-password", async (req, res) => {
 /* Profiles (dipakai adapter lokal)                                    */
 /* ------------------------------------------------------------------ */
 
-app.get("/api/profiles", optionalUser, async (req, res) => {
+app.get("/api/profiles", requireUser, async (req, res) => {
   const id = req.query.id ? String(req.query.id) : null;
   if (!id) {
+    if (req.profile?.role !== "admin") return res.status(403).json({ error: "Akses ditolak." });
     const profiles = await prisma.profile.findMany({ orderBy: { created_at: "desc" } });
     return res.json({ data: profiles, profiles });
   }
+  if (!canManageProfile(req, id)) return res.status(403).json({ error: "Akses ditolak." });
   const profile = await prisma.profile.findUnique({ where: { id } });
   res.json({ data: profile, profile });
 });
 
-app.post("/api/profiles", optionalUser, async (req, res) => {
+app.post("/api/profiles", requireUser, async (req, res) => {
   const body = req.body || {};
   const id = body.id || req.user?.id;
-  if (!id) return res.status(400).json({ error: "id profil wajib diisi." });
+  if (!canManageProfile(req, id)) return res.status(403).json({ error: "Akses ditolak." });
   try {
-    const data = buildProfileData(body);
+    const data = buildProfileData(body, { allowRole: req.profile?.role === "admin" });
+    const createRole = req.user?.user_metadata?.role === "seller" ? "seller" : "buyer";
     const profile = await prisma.profile.upsert({
       where: { id },
       update: data,
-      create: { id, ...data },
+      create: { id, role: createRole, ...data },
     });
     res.status(201).json({ data: profile, profile });
   } catch (err) {
@@ -942,12 +1040,12 @@ app.post("/api/profiles", optionalUser, async (req, res) => {
   }
 });
 
-app.patch("/api/profiles", optionalUser, async (req, res) => {
+app.patch("/api/profiles", requireUser, async (req, res) => {
   const body = req.body || {};
-  const id = (req.query.id && String(req.query.id)) || body.id;
-  if (!id) return res.status(400).json({ error: "id profil wajib diisi." });
+  const id = (req.query.id && String(req.query.id)) || body.id || req.user?.id;
+  if (!canManageProfile(req, id)) return res.status(403).json({ error: "Akses ditolak." });
   try {
-    const data = buildProfileData(body);
+    const data = buildProfileData(body, { allowRole: req.profile?.role === "admin" });
     const profile = await prisma.profile.update({ where: { id }, data });
     res.json({ data: profile, profile });
   } catch (err) {
@@ -1831,8 +1929,8 @@ app.post("/api/orders", requireUser, requireRole("buyer", "admin"), async (req, 
   const sellerFeeTotal = resolvedItems.reduce((sum, item) => {
     const stats = item.seller_id
       ? sellerStats.get(item.seller_id)
-      : { tenureMonths: 0, soldQty: 0, rate: SELLER_FEE_MIN };
-    const rate = stats?.rate ?? SELLER_FEE_MIN;
+      : { tenureMonths: 0, soldQty: 0, rate: calcSellerFeeRate(0, 0) };
+    const rate = stats?.rate ?? calcSellerFeeRate(0, 0);
     const sellerFee = Math.round(item.subtotal * rate);
     item.seller_fee = sellerFee;
     item.seller_fee_rate = rate;

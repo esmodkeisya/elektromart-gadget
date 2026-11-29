@@ -13,6 +13,7 @@ export type Store = {
 
 export type Product = {
   id: string;
+  sellerId?: string;
   name: string;
   price: number;
   originalPrice?: number;

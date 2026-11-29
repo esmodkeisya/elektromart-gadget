@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { Flag, Loader2 } from "lucide-react";
 import { useLanguage } from "@/lib/i18n";
 import { api } from "@/lib/api";
-import TopBar from "../components/TopBar";
 
 type ReportRecord = {
   id: string;
@@ -89,8 +88,6 @@ export default function SellerReports() {
 
   return (
     <div className="flex-1 bg-seller-canvas md:overflow-y-auto">
-      <TopBar variant="inline" />
-
       <div className="px-4 pb-10 pt-4 sm:px-6 lg:px-8">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">

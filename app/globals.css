@@ -1,6 +1,33 @@
 @import "tailwindcss";
 @config "../tailwind.config.js";
 
+@keyframes drawer-slide-in {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes drawer-slide-in-left {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(0); }
+}
+
+@keyframes backdrop-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-drawer-slide {
+  animation: drawer-slide-in 250ms ease-out;
+}
+
+.animate-drawer-slide-left {
+  animation: drawer-slide-in-left 250ms ease-out;
+}
+
+.animate-backdrop-fade {
+  animation: backdrop-fade-in 200ms ease-out;
+}
+
 html {
   scroll-behavior: smooth;
 }

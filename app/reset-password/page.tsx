@@ -9,6 +9,7 @@ export default function ResetPasswordPage() {
   const router = useRouter();
   const { t } = useLanguage();
   const [email, setEmail] = useState("");
+  const [token, setToken] = useState("");
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -16,8 +17,11 @@ export default function ResetPasswordPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    const prefill = new URLSearchParams(window.location.search).get("email");
+    const params = new URLSearchParams(window.location.search);
+    const prefill = params.get("email");
     if (prefill) setEmail(prefill);
+    const resetToken = params.get("token");
+    if (resetToken) setToken(resetToken);
   }, []);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -27,6 +31,11 @@ export default function ResetPasswordPage() {
 
     if (!email.trim() || !email.includes("@")) {
       setError(t("auth.forgotEmailFirst"));
+      return;
+    }
+
+    if (!token) {
+      setError("Tautan reset tidak valid atau sudah kedaluwarsa. Silakan minta tautan baru dari halaman login.");
       return;
     }
 
@@ -41,7 +50,11 @@ export default function ResetPasswordPage() {
     }
 
     setIsSubmitting(true);
-    const { error: updateError } = await localAuth.auth.resetPassword({ email: email.trim(), password });
+    const { error: updateError } = await localAuth.auth.resetPassword({
+      email: email.trim(),
+      password,
+      token,
+    });
     setIsSubmitting(false);
 
     if (updateError) {
@@ -61,6 +74,11 @@ export default function ResetPasswordPage() {
         <p className="mt-2 text-sm leading-6 text-slate-500">
           {t("auth.resetSubtitle")}
         </p>
+        {!token ? (
+          <p className="mt-2 text-xs text-amber-600">
+            Tautan reset wajib diisi. Minta tautan baru dari halaman login.
+          </p>
+        ) : null}
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           <label className="block text-sm font-medium text-slate-700">

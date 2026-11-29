@@ -13,6 +13,8 @@ export default function AdminKategori() {
   const [color, setColor] = useState("#F59E0B");
   const [subs, setSubs] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [filterQuery, setFilterQuery] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
@@ -29,6 +31,10 @@ export default function AdminKategori() {
   useEffect(() => {
     void load();
   }, []);
+
+  const visibleCategories = categories.filter((category) =>
+    category.name.toLowerCase().includes(filterQuery.trim().toLowerCase())
+  );
 
   async function saveCategory() {
     if (!name.trim()) return;
@@ -92,10 +98,24 @@ export default function AdminKategori() {
               <h2 className="flex items-center gap-2 text-base font-bold text-admin-ink">
                 <List size={16} /> {t("admin.parentCategoryList")}
               </h2>
-              <button type="button" className="flex items-center gap-1.5 text-sm font-medium text-admin-muted">
+              <button
+                type="button"
+                onClick={() => setFilterOpen((open) => !open)}
+                className="flex items-center gap-1.5 text-sm font-medium text-admin-muted hover:text-admin-ink"
+              >
                 <Filter size={14} /> {t("admin.filter")}
               </button>
             </div>
+            {filterOpen ? (
+              <input
+                type="search"
+                value={filterQuery}
+                onChange={(event) => setFilterQuery(event.target.value)}
+                placeholder={t("admin.searchCategories")}
+                aria-label={t("admin.searchCategories")}
+                className="mb-4 w-full rounded-lg border border-[#E4E8F1] px-3 py-2 text-sm outline-none"
+              />
+            ) : null}
             <div className="overflow-hidden rounded-xl border border-[#EEF1F6]">
               <table className="w-full text-left text-sm">
                 <thead>
@@ -106,7 +126,7 @@ export default function AdminKategori() {
                   </tr>
                 </thead>
                 <tbody>
-                  {categories.map((c) => (
+                  {visibleCategories.map((c) => (
                     <tr key={c.id} className="border-t border-[#F1F4F8]">
                       <td className="px-4 py-4 font-semibold text-admin-ink">{c.name}</td>
                       <td className="px-4">

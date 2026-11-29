@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, ChangeEvent, FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { User, Mail, Phone, Lock, KeyRound, Eye, EyeOff, UserPlus } from "lucide-react";
 import { localAuth } from "@/lib/localAuth";
@@ -169,13 +170,13 @@ export default function RegisterPembeliPage() {
           />
           <span>
             {t("auth.agreeTerms1")}
-            <a href="#" className="font-semibold text-brand-blue hover:text-navy-900">
+            <Link href="/syarat-ketentuan" className="font-semibold text-brand-blue hover:text-navy-900">
               {t("syaratKetentuan")}
-            </a>
+            </Link>
             {t("auth.agreeTerms2")}
-            <a href="#" className="font-semibold text-brand-blue hover:text-navy-900">
+            <Link href="/kebijakan-privasi" className="font-semibold text-brand-blue hover:text-navy-900">
               {t("kebijakanPrivasi")}
-            </a>
+            </Link>
             .
           </span>
         </label>

@@ -16,7 +16,6 @@ import {
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useLanguage } from "@/lib/i18n";
-import TopBar from "../components/TopBar";
 import { api, type ProductRecord } from "@/lib/api";
 import { formatRupiah } from "@/lib/data";
 import { buildWorkbook, downloadWorkbook, excelDate, reportDate, reportDateTime } from "@/lib/report";
@@ -117,8 +116,8 @@ export default function Dashboard() {
 
   const stats: StatCard[] = [
     { labelKey: "seller.totalSales", value: formatRupiah(apiStats.totalRevenue), change: `${apiStats.totalOrders} ${t("seller.validOrdersOnly")}`, changeUp: true, icon: CreditCard, iconWrap: "bg-[#E8EEF8] text-[#3B5B8C]" },
-    { labelKey: "seller.activeOrdersLabel", value: String(apiStats.activeOrders || 0), change: t("seller.validOrdersOnly"), changeUp: true, icon: Truck, iconWrap: "bg-[#FFF1E6] text-[#D97706]" },
-    { labelKey: "seller.myProducts", value: String(apiStats.products), change: `${apiStats.active} ${t("admin.active")}`, changeUp: true, icon: Package, iconWrap: "bg-[#EEF1F6] text-[#64748B]" },
+    { labelKey: "seller.activeOrdersLabel", value: String(apiStats.activeOrders || 0), change: `${apiStats.activeOrders || 0} ${t("seller.activeOrdersLabel")}`, changeUp: true, icon: Truck, iconWrap: "bg-[#FFF1E6] text-[#D97706]" },
+    { labelKey: "seller.myProducts", value: String(apiStats.products), change: `${apiStats.active || 0} ${t("sellerReport.active")}`, changeUp: true, icon: Package, iconWrap: "bg-[#EEF1F6] text-[#64748B]" },
     { labelKey: "seller.outOfStock", value: String(apiStats.outOfStock), change: `${apiStats.lowStock} ${t("seller.lowStockShort")}`, changeUp: false, icon: Percent, iconWrap: "bg-[#E8EEF8] text-[#3B5B8C]" },
   ];
 
@@ -370,19 +369,17 @@ export default function Dashboard() {
 
   return (
     <div className="flex-1 bg-seller-canvas md:overflow-y-auto">
-      <TopBar placeholder={t("seller.searchOrdersProducts")} />
-
       <div className="px-4 pb-10 pt-4 sm:px-6 lg:px-8">
         <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div className="min-w-0">
             <h1 className="text-2xl font-bold tracking-tight text-seller-ink sm:text-[28px]">{t("seller.businessSummary")}</h1>
             <p className="mt-1 text-sm text-seller-muted">{t("seller.storePerformanceToday")}, {todayLabel}</p>
           </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-col sm:items-end sm:gap-3">
-            <button type="button" className="flex items-center gap-2 rounded-xl border border-[#E4E8F1] bg-white px-4 py-2.5 text-sm font-medium text-seller-ink shadow-sm">
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <span className="flex items-center gap-2 rounded-xl border border-[#E4E8F1] bg-white px-4 py-2.5 text-sm font-medium text-seller-ink shadow-sm">
               <CalendarDays size={16} className="text-seller-muted" />
               {t("seller.last7Days")}
-            </button>
+            </span>
             <button
               type="button"
               onClick={handleDownload}
@@ -396,25 +393,25 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+        <div className="mb-5 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3 xl:grid-cols-4">
           {stats.map((s) => {
             const Icon = s.icon;
             return (
-              <div key={s.labelKey} className="rounded-2xl bg-white p-5 shadow-card">
-                <div className="mb-4 flex items-center justify-between">
-                  <div className={`flex h-10 w-10 items-center justify-center rounded-xl ${s.iconWrap}`}>
+              <div key={s.labelKey} className="min-w-0 rounded-2xl bg-white p-4 shadow-card sm:p-5">
+                <div className="mb-4 flex flex-col items-start gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl sm:h-10 sm:w-10 ${s.iconWrap}`}>
                     <Icon size={18} strokeWidth={1.8} />
                   </div>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
+                    className={`whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold sm:px-2.5 sm:text-xs ${
                       s.changeUp ? "bg-[#E9F8EF] text-[#16A34A]" : "bg-[#FDECEC] text-[#E11D48]"
                     }`}
                   >
                     {s.changeUp ? "↗" : "↘"} {s.change}
                   </span>
                 </div>
-                <p className="text-sm text-seller-muted">{t(s.labelKey)}</p>
-                <p className="mt-1 text-[22px] font-bold text-seller-ink">{s.value}</p>
+                <p className="truncate text-xs text-seller-muted sm:text-sm">{t(s.labelKey)}</p>
+                <p className="mt-1 break-words text-[17px] font-bold leading-tight text-seller-ink sm:text-[22px]">{s.value}</p>
               </div>
             );
           })}
@@ -473,7 +470,11 @@ export default function Dashboard() {
           <div className="rounded-2xl bg-white p-6 shadow-card xl:col-span-2">
             <div className="mb-5 flex items-center justify-between">
               <h2 className="text-lg font-bold text-seller-ink">{t("seller.weeklyValidSalesTrend")}</h2>
-              <button type="button" className="text-sm font-semibold text-seller-navy">
+              <button
+                type="button"
+                onClick={() => router.push("/seller/laporan")}
+                className="text-sm font-semibold text-seller-navy hover:underline"
+              >
                 {t("seller.viewDetails")}
               </button>
             </div>

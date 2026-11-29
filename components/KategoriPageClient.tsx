@@ -51,6 +51,7 @@ export default function KategoriPageClient({ slug }: { slug: string }) {
       .then(({ products }) => {
         setLiveProducts(products.filter((product) => product.status === "active").map((product) => ({
           id: product.id,
+          sellerId: product.seller_id,
           name: product.name,
           price: product.price,
           image: product.image_url || product.images?.[0] || "/products/samsung-s24.svg",
@@ -65,10 +66,13 @@ export default function KategoriPageClient({ slug }: { slug: string }) {
         })));
       })
       .catch(() => setLiveProducts([]));
+
+    const query = new URLSearchParams(window.location.search).get("q") || "";
+    if (query) setSearchTerm(query);
   }, []);
 
   const allProducts = useMemo(
-    () => uniqueProducts([...liveProducts, ...catalogProducts]),
+    () => (liveProducts.length ? liveProducts : catalogProducts),
     [catalogProducts, liveProducts]
   );
 
@@ -77,6 +81,7 @@ export default function KategoriPageClient({ slug }: { slug: string }) {
     [catalogCategories, normalizedSlug]
   );
 
+  const [searchTerm, setSearchTerm] = useState("");
   const [minPrice, setMinPrice] = useState("");
   const [maxPrice, setMaxPrice] = useState("");
   const [minRating, setMinRating] = useState<number | null>(null);
@@ -92,6 +97,15 @@ export default function KategoriPageClient({ slug }: { slug: string }) {
       );
     }
 
+    if (searchTerm.trim()) {
+      const needle = searchTerm.trim().toLowerCase();
+      list = list.filter((p) =>
+        [p.name, p.category, ...(p.specs || [])]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(needle))
+      );
+    }
+
     if (minPrice) list = list.filter((p) => p.price >= Number(minPrice));
     if (maxPrice) list = list.filter((p) => p.price <= Number(maxPrice));
     if (minRating) list = list.filter((p) => (p.rating ?? 0) >= minRating);
@@ -103,7 +117,7 @@ export default function KategoriPageClient({ slug }: { slug: string }) {
       sorted.sort((a, b) => (b.sold ?? 0) - (a.sold ?? 0));
 
     return sorted;
-  }, [allProducts, normalizedSlug, minPrice, maxPrice, minRating, sortBy]);
+  }, [allProducts, normalizedSlug, searchTerm, minPrice, maxPrice, minRating, sortBy]);
 
   const pageTitle =
     normalizedSlug === "semua" ? t("allProducts") : activeCategory?.name ?? t("categoryFallback");
@@ -124,6 +138,14 @@ export default function KategoriPageClient({ slug }: { slug: string }) {
         <p className="mt-1 text-sm text-slate-500">
           {filtered.length} {t("productsFound")}
         </p>
+        <input
+          type="search"
+          value={searchTerm}
+          onChange={(event) => setSearchTerm(event.target.value)}
+          placeholder="Cari produk atau merek"
+          aria-label="Cari produk"
+          className="mt-4 w-full max-w-md rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-blue"
+        />
 
         {/* Pills kategori + sort */}
         <div className="mt-6 flex flex-wrap items-center gap-2">

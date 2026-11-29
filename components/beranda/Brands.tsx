@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { brands } from "@/lib/data";
 import { useLanguage } from "@/lib/i18n";
 
@@ -14,9 +15,9 @@ export default function Brands() {
 
       <div className="mt-6 flex flex-wrap items-center gap-3">
         {brands.map((brand) => (
-          <a
+          <Link
             key={brand.name}
-            href="#"
+            href={`/kategori/semua?q=${encodeURIComponent(brand.name)}`}
             className={`
               flex items-center justify-center 
               w-[110.8px] h-[55.2px] rounded-[16px]
@@ -28,7 +29,7 @@ export default function Brands() {
             `}
           >
             {brand.name}
-          </a>
+          </Link>
         ))}
       </div>
     </section>

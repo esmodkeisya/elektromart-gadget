@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
+import { api } from "@/lib/api";
 import { useCart } from "@/lib/CartContext";
 import { formatRupiah } from "@/lib/data";
 import { useLanguage } from "@/lib/i18n";
@@ -30,6 +31,7 @@ export default function PaymentSuccessPage() {
   const { checkoutDetail, hydrated } = useCart();
   const [countdown, setCountdown] = useState(10);
   const [note, setNote] = useState("");
+  const [paymentState, setPaymentState] = useState<"checking" | "paid" | "pending" | "unknown">("checking");
 
   useEffect(() => {
     refreshLiveProducts();
@@ -38,6 +40,37 @@ export default function PaymentSuccessPage() {
       router.replace("/beranda");
       return;
     }
+
+    let cancelled = false;
+    async function verifyPayment() {
+      const orderDbId = checkoutDetail?.orderDbId;
+      if (!orderDbId) {
+        setPaymentState("unknown");
+        return;
+      }
+      try {
+        const payload = await api<{
+          order?: { payment_status?: string; status?: string };
+        }>(`/api/orders/${encodeURIComponent(orderDbId)}/tracking`);
+        if (cancelled) return;
+        const order = payload.order;
+        const paidStatuses = ["paid", "settlement", "capture", "processed", "shipped", "completed"];
+        const isPaid =
+          Boolean(order?.payment_status && ["paid", "settlement", "capture"].includes(order.payment_status)) ||
+          Boolean(order?.status && paidStatuses.includes(order.status));
+        setPaymentState(isPaid ? "paid" : "pending");
+      } catch {
+        if (!cancelled) setPaymentState("unknown");
+      }
+    }
+    void verifyPayment();
+    return () => {
+      cancelled = true;
+    };
+  }, [checkoutDetail, hydrated]);
+
+  useEffect(() => {
+    if (paymentState !== "paid") return;
     const timer = setInterval(() => {
       setCountdown((prev) => {
         if (prev <= 1) {
@@ -49,7 +82,7 @@ export default function PaymentSuccessPage() {
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [checkoutDetail, hydrated, router]);
+  }, [paymentState, router]);
 
   useEffect(() => {
     const approved = [t("success.note1"), t("success.note2"), t("success.note3")];
@@ -87,17 +120,45 @@ export default function PaymentSuccessPage() {
       <div className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
         {/* Pesan utama */}
         <div className="text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-emerald-50 ring-8 ring-emerald-50/60">
-            <CheckCircle2 className="h-9 w-9 text-emerald-500" />
+          <div className={`mx-auto flex h-16 w-16 items-center justify-center rounded-full ring-8 ${paymentState === "paid" ? "bg-emerald-50 ring-emerald-50/60" : "bg-amber-50 ring-amber-50/60"}`}>
+            {paymentState === "paid" ? (
+              <CheckCircle2 className="h-9 w-9 text-emerald-500" />
+            ) : (
+              <Clock className="h-9 w-9 text-amber-500" />
+            )}
           </div>
           <h1 className="mt-4 text-2xl font-bold text-navy-900 sm:text-3xl">
-            {t("success.title")}
+            {paymentState === "paid" ? t("success.title") : "Pembayaran belum terkonfirmasi"}
           </h1>
-          <p className="mx-auto mt-2 max-w-lg text-sm text-slate-500">{note}</p>
+          <p className="mx-auto mt-2 max-w-lg text-sm text-slate-500">
+            {paymentState === "paid"
+              ? note
+              : "Status pembayaran masih kami periksa dari server."}
+          </p>
           <span className="mt-3 inline-flex rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-600">
             {t("pay.orderNo")} {detail.orderId}
           </span>
         </div>
+
+        {paymentState === "pending" ? (
+          <div className="mx-auto mt-5 max-w-lg rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+            <p>Pembayaran untuk pesanan ini belum diterima. Selesaikan pembayaran untuk mengaktifkan pesanan.</p>
+            <Link
+              className="mt-2 inline-flex font-semibold underline"
+              href={`/pembayaran?order=${encodeURIComponent(detail.orderDbId || detail.orderId)}`}
+            >
+              Lanjutkan pembayaran
+            </Link>
+          </div>
+        ) : null}
+        {paymentState === "unknown" ? (
+          <div className="mx-auto mt-5 max-w-lg rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
+            Status pembayaran belum dapat diverifikasi. Cek status pesanan melalui halaman lacak pesanan.
+            <Link className="mt-2 block font-semibold text-brand-orange underline" href={`/lacak/${detail.orderDbId || detail.orderId}`}>
+              Lacak pesanan
+            </Link>
+          </div>
+        ) : null}
 
         {/* Perjalanan pesanan: satu kartu, tiga langkah tersambung */}
         <div className="mt-7 rounded-2xl border border-slate-100 bg-white p-6 shadow-card">
@@ -237,10 +298,12 @@ export default function PaymentSuccessPage() {
             {t("success.continueShop")} <ChevronRight className="h-4 w-4" />
           </Link>
         </div>
-        <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-slate-400">
-          <Clock className="h-3.5 w-3.5" />
-          {t("success.redirectTo")} {countdown} {t("success.seconds")}…
-        </p>
+        {paymentState === "paid" ? (
+          <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-slate-400">
+            <Clock className="h-3.5 w-3.5" />
+            {t("success.redirectTo")} {countdown} {t("success.seconds")}…
+          </p>
+        ) : null}
       </div>
 
       <div className="mt-10">

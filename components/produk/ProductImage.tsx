@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import Image, { type ImageProps } from "next/image";
 
 type ProductImageProps = Omit<ImageProps, "src" | "alt"> & {
@@ -5,21 +8,36 @@ type ProductImageProps = Omit<ImageProps, "src" | "alt"> & {
   alt: string;
 };
 
-/** Gambar lokal dioptimasi Next.js; URL eksternal dimuat langsung browser (hindari timeout server). */
+const FALLBACK_SRC = "/product-placeholder.svg";
+
+/** Gambar lokal dioptimasi Next.js; URL eksternal dan SVG dimuat langsung browser (hindari timeout/kegagalan optimizer). */
 export default function ProductImage({
   src,
   alt,
   className,
+  onError,
   ...props
 }: ProductImageProps) {
-  const isExternal = src.startsWith("http://") || src.startsWith("https://");
+  const [currentSrc, setCurrentSrc] = useState(src);
+
+  useEffect(() => {
+    setCurrentSrc(src);
+  }, [src]);
+
+  const isExternal =
+    currentSrc.startsWith("http://") || currentSrc.startsWith("https://");
+  const isSvg = currentSrc.toLowerCase().split("?")[0].endsWith(".svg");
 
   return (
     <Image
-      src={src}
+      src={currentSrc}
       alt={alt}
       className={className}
-      unoptimized={isExternal}
+      unoptimized={isExternal || isSvg}
+      onError={(event) => {
+        if (currentSrc !== FALLBACK_SRC) setCurrentSrc(FALLBACK_SRC);
+        onError?.(event);
+      }}
       {...props}
     />
   );

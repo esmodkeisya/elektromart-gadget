@@ -1,10 +1,25 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Search, MessageCircle, ShoppingCart, Menu, X, UserCircle, LayoutGrid, User as UserIcon } from "lucide-react";
+import {
+  Search,
+  MessageCircle,
+  ShoppingCart,
+  Menu,
+  X,
+  UserCircle,
+  LayoutGrid,
+  User as UserIcon,
+  Home,
+  Flame,
+  CircleHelp,
+  LogIn,
+  LogOut,
+} from "lucide-react";
 import { localAuth } from "@/lib/localAuth";
 import { getAllProducts } from "@/lib/data";
 import { useLiveProducts } from "@/hooks/useLiveProducts";
@@ -17,24 +32,27 @@ function isNavActive(href: string, pathname: string) {
   if (href.startsWith("/kategori")) return pathname.startsWith("/kategori");
   if (href.startsWith("/flash-sale")) return pathname.startsWith("/flash-sale");
   if (href.startsWith("/bantuan")) return pathname.startsWith("/bantuan");
-  if (href.startsWith("/seller")) return pathname === href || pathname.startsWith(`${href}/`);
   return pathname === href;
 }
 
 function navLinkClassName(href: string, pathname: string, mobile = false) {
   const active = isNavActive(href, pathname);
   const base = mobile
-    ? "rounded-lg px-2 py-2.5 transition-colors"
+    ? "flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange"
     : "transition-colors";
 
   if (active) {
-    return `${base} font-semibold text-brand-orange`;
+    return mobile
+      ? `${base} bg-brand-orange/15 font-semibold text-brand-orange`
+      : `${base} font-semibold text-brand-orange`;
   }
 
   return mobile
     ? `${base} text-slate-200 hover:bg-white/10 hover:text-white`
     : `${base} text-slate-200 hover:text-white`;
 }
+
+const focusRing = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange focus-visible:ring-offset-2 focus-visible:ring-offset-navy-900";
 
 export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -46,33 +64,32 @@ export default function Navbar() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchError, setSearchError] = useState("");
   const accountRef = useRef<HTMLDivElement>(null);
+  const hamburgerRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const pathname = usePathname();
   const router = useRouter();
   const liveProducts = useLiveProducts();
   const { language, t } = useLanguage();
   const { itemCount } = useCart();
   const navLinks = [
-    { label: t("home"), href: "/beranda" },
-    { label: t("categories"), href: "/kategori/semua" },
-    { label: t("flashSale"), href: "/flash-sale" },
-    { label: t("help"), href: "/bantuan" },
+    { label: t("home"), href: "/beranda", icon: Home },
+    { label: t("categories"), href: "/kategori/semua", icon: LayoutGrid },
+    { label: t("flashSale"), href: "/flash-sale", icon: Flame },
+    { label: t("help"), href: "/bantuan", icon: CircleHelp },
   ];
-  const sellerLinks = [
-    { label: t("home"), href: "/seller/dashboard" },
-    { label: t("products"), href: "/seller/produk" },
-    { label: t("admin.orders"), href: "/seller/pesanan" },
-    { label: t("chat.messages"), href: "/seller/chat" },
-    { label: t("report.notifications"), href: "/seller/laporan" },
-    { label: t("seller.finance"), href: "/seller/finance" },
-  ];
-  const isSellerRoute = pathname.startsWith("/seller");
-  const menuLinks = isSellerRoute ? sellerLinks : navLinks;
 
   const isAdmin = userRole === "admin" || userEmail === "esmodkeisya@gmail.com";
   const accountHref =
     isAdmin ? "/admin/dashboard" : userRole === "seller" ? "/seller/dashboard" : "/profil";
   const accountLabel =
     userRole === "buyer" ? t("profile") : t("dashboard");
+  const roleLabel =
+    userRole === "seller"
+      ? t("auth.seller")
+      : userRole === "admin"
+        ? t("auth.admin")
+        : t("profile.roleBuyer");
 
   useEffect(() => {
     let mounted = true;
@@ -106,6 +123,42 @@ export default function Navbar() {
     document.addEventListener("mousedown", handleOutsideClick);
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+
+    document.addEventListener("keydown", handleEscape);
+    drawerCloseRef.current?.focus();
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleEscape);
+      hamburgerRef.current?.focus();
+    };
+  }, [menuOpen]);
+
+  function trapDrawerFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key !== "Tab") return;
+    const focusable = drawerRef.current?.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    if (!focusable || focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
 
   async function logout() {
     await localAuth.auth.signOut();
@@ -146,9 +199,13 @@ export default function Navbar() {
   }
 
   return (
-    <header className="sticky top-0 z-50 bg-navy-900/95 backdrop-blur">
-      <div className="mx-auto flex max-w-7xl items-center gap-2 px-3 py-3 sm:gap-4 sm:px-6 lg:gap-6 lg:px-8">
-        <Link href="/beranda" className="flex shrink-0 items-center gap-2" aria-label="ElektroMart">
+    <header className="relative z-50 bg-navy-900/95 backdrop-blur">
+      <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-2 gap-y-2 px-3 py-3 sm:flex-nowrap sm:gap-x-4 sm:px-6 lg:gap-x-6 lg:px-8">
+        <Link
+          href="/beranda"
+          className="order-1 flex shrink-0 items-center gap-2 sm:order-none"
+          aria-label="ElektroMart"
+        >
           <Image
             src="/Container.png"
             alt="ElektroMart"
@@ -156,10 +213,13 @@ export default function Navbar() {
             height={36}
             className="h-8 w-8 rounded-lg sm:h-9 sm:w-9"
           />
-          <span className="hidden text-base font-bold text-white sm:block lg:text-lg">ElektroMart</span>
+          <span className="text-[15px] font-bold text-white sm:text-base lg:text-lg">ElektroMart</span>
         </Link>
 
-        <form onSubmit={handleSearch} className="relative min-w-0 flex-1 md:max-w-md">
+        <form
+          onSubmit={handleSearch}
+          className="relative order-3 w-full min-w-0 sm:order-none sm:w-auto sm:flex-1 md:max-w-md lg:order-2"
+        >
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
@@ -169,19 +229,19 @@ export default function Navbar() {
               if (searchError) setSearchError("");
             }}
             placeholder={t("search")}
-            className="h-9 w-full rounded-lg border-0 bg-white py-2 pl-9 pr-3 text-xs text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-orange sm:h-10 sm:text-sm"
+            className="h-10 w-full rounded-lg border-0 bg-white py-2 pl-9 pr-3 text-sm text-slate-700 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-orange sm:h-10"
           />
           {searchError && (
-            <p className="absolute left-0 top-full z-30 mt-2 w-full min-w-[180px] rounded-lg bg-white px-3 py-2 text-xs font-medium text-red-600 shadow-lg">
+            <p className="absolute left-0 right-0 top-full z-30 mt-2 w-full rounded-lg bg-white px-3 py-2 text-xs font-medium text-red-600 shadow-lg">
               {searchError}
             </p>
           )}
         </form>
 
-        <nav className="hidden items-center gap-6 text-sm font-medium lg:flex">
+        <nav className="order-4 hidden items-center gap-6 text-sm font-medium lg:order-3 lg:flex">
           {navLinks.map((link) => (
             <Link
-              key={link.label}
+              key={link.href}
               href={link.href}
               className={navLinkClassName(link.href, pathname)}
               aria-current={isNavActive(link.href, pathname) ? "page" : undefined}
@@ -191,13 +251,13 @@ export default function Navbar() {
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-2 lg:gap-3">
-          <div className="sm:hidden">
+        <div className="order-2 ml-auto flex shrink-0 items-center gap-0.5 sm:order-none sm:ml-0 sm:gap-2 lg:order-4 lg:gap-3">
+          <span className="sm:hidden">
             <LanguageSwitcher variant="compact" />
-          </div>
-          <div className="hidden sm:block">
+          </span>
+          <span className="hidden sm:block">
             <LanguageSwitcher variant="navbar" />
-          </div>
+          </span>
 
           <div ref={accountRef} className="relative flex items-center gap-2">
             {userName ? (
@@ -205,12 +265,12 @@ export default function Navbar() {
                 <button
                   type="button"
                   onClick={() => setProfileOpen((open) => !open)}
-                  className="flex h-9 items-center gap-2 rounded-full px-0.5 text-white hover:bg-white/10 sm:px-1"
+                  className={`flex h-11 min-w-11 items-center gap-2 rounded-full px-1 text-white hover:bg-white/10 sm:h-9 sm:min-w-0 sm:px-0.5 lg:px-1 ${focusRing}`}
                   aria-label={t("profile")}
                   aria-expanded={profileOpen}
                 >
                   {avatarUrl ? (
-                    <img src={avatarUrl} alt="" className="h-7 w-7 rounded-full object-cover sm:h-8 sm:w-8" />
+                    <img src={avatarUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
                   ) : (
                     <UserCircle className="h-6 w-6 sm:h-7 sm:w-7" />
                   )}
@@ -235,7 +295,7 @@ export default function Navbar() {
                 <button
                   type="button"
                   onClick={() => setProfileOpen((open) => !open)}
-                  className="flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/10 sm:hidden"
+                  className={`flex h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/10 ${focusRing} sm:hidden`}
                   aria-label={`${t("login")} / ${t("register")}`}
                   aria-expanded={profileOpen}
                 >
@@ -256,7 +316,7 @@ export default function Navbar() {
           <Link
             href="/chat"
             aria-label={t("chat")}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/10"
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/10 sm:h-9 sm:w-9 ${focusRing}`}
           >
             <MessageCircle className="h-5 w-5" />
           </Link>
@@ -264,7 +324,7 @@ export default function Navbar() {
           <Link
             href="/keranjang"
             aria-label={t("cart")}
-            className="relative hidden h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/10 sm:flex"
+            className={`relative hidden h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/10 sm:flex sm:h-9 sm:w-9 ${focusRing}`}
           >
             <ShoppingCart className="h-5 w-5" />
             {itemCount > 0 && (
@@ -275,62 +335,150 @@ export default function Navbar() {
           </Link>
 
           <button
+            ref={hamburgerRef}
             type="button"
             aria-label={menuOpen ? "Tutup menu" : "Buka menu"}
             aria-expanded={menuOpen}
             onClick={() => setMenuOpen((prev) => !prev)}
-            className="flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/10 lg:hidden"
+            className={`flex h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/10 ${focusRing} lg:hidden`}
           >
-            {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            <Menu className="h-5 w-5" />
           </button>
         </div>
       </div>
 
-      {menuOpen && (
-        <div className="border-t border-white/10 bg-navy-900 px-4 py-4 lg:hidden">
-          <nav className="flex flex-col gap-1 text-sm font-medium">
-            {menuLinks.map((link) => (
-              <Link
-                key={link.href}
-                href={link.href}
+      {menuOpen && typeof document !== "undefined"
+        ? createPortal(
+            <div className="fixed inset-0 z-[70] lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
+              <button
+                type="button"
+                aria-label="Tutup menu"
                 onClick={() => setMenuOpen(false)}
-                className={navLinkClassName(link.href, pathname, true)}
-                aria-current={isNavActive(link.href, pathname) ? "page" : undefined}
+                className="absolute inset-0 h-full w-full animate-backdrop-fade bg-navy-950/60"
+              />
+
+              <div
+                ref={drawerRef}
+                onKeyDown={trapDrawerFocus}
+                className="absolute right-0 top-0 flex h-full w-[min(20rem,86vw)] animate-drawer-slide flex-col bg-navy-900 text-white shadow-2xl"
               >
-                {link.label}
-              </Link>
-            ))}
-            {isSellerRoute ? (
-              <>
-                <Link href="/seller/profile" onClick={() => setMenuOpen(false)} className="flex items-center gap-2 rounded-lg px-2 py-2.5 text-slate-200 hover:bg-white/10 hover:text-white">
-                  <UserIcon className="h-4 w-4" /> {t("profile")}
-                </Link>
-                <Link href="/beranda" onClick={() => setMenuOpen(false)} className="mt-1 border-t border-white/10 px-2 pt-3 text-slate-400 hover:text-white">
-                  {t("admin.backHome")}
-                </Link>
-              </>
-            ) : null}
-            <Link href="/keranjang" onClick={() => setMenuOpen(false)} className="flex items-center gap-2 rounded-lg px-2 py-2.5 text-slate-200 hover:bg-white/10 hover:text-white sm:hidden">
-              <ShoppingCart className="h-4 w-4" /> {t("cart")}
-              {itemCount > 0 && <span className="ml-auto rounded-full bg-brand-orange px-1.5 py-0.5 text-[10px] font-bold text-white">{itemCount > 99 ? "99+" : itemCount}</span>}
-            </Link>
-            {userName ? (
-              <>
-                <Link href={accountHref} onClick={() => setMenuOpen(false)} className="flex items-center gap-2 rounded-lg px-2 py-2.5 text-slate-200 hover:bg-white/10 hover:text-white">
-                  {isAdmin || userRole === "seller" ? <LayoutGrid className="h-4 w-4" /> : <UserIcon className="h-4 w-4" />}
-                  {accountLabel}
-                </Link>
-                <button type="button" onClick={() => { void logout(); setMenuOpen(false); }} className="rounded-lg px-2 py-2.5 text-left text-slate-200 hover:bg-white/10 hover:text-white">{t("logout")}</button>
-              </>
-            ) : (
-              <>
-                <Link href="/login" onClick={() => setMenuOpen(false)} className="rounded-lg px-2 py-2.5 text-slate-200 hover:bg-white/10 hover:text-white sm:hidden">{t("login")}</Link>
-                <Link href="/register-pembeli" onClick={() => setMenuOpen(false)} className="rounded-lg px-2 py-2.5 text-slate-200 hover:bg-white/10 hover:text-white sm:hidden">{t("register")}</Link>
-              </>
-            )}
-          </nav>
-        </div>
-      )}
+                <div className="flex h-16 shrink-0 items-center justify-between border-b border-white/10 px-5">
+                  <span className="text-sm font-bold tracking-wide text-white/90">Menu</span>
+                  <button
+                    ref={drawerCloseRef}
+                    type="button"
+                    onClick={() => setMenuOpen(false)}
+                    aria-label="Tutup menu"
+                    className={`flex h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/10 ${focusRing}`}
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4">
+                  {userName ? (
+                    <div className="mb-4 flex items-center gap-3 rounded-2xl bg-white/8 p-3">
+                      {avatarUrl ? (
+                        <img src={avatarUrl} alt="" className="h-11 w-11 shrink-0 rounded-full object-cover" />
+                      ) : (
+                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/10">
+                          <UserCircle className="h-6 w-6" />
+                        </span>
+                      )}
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold text-white">{userName}</span>
+                        <span className="block text-xs text-white/60">{roleLabel}</span>
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <nav className="space-y-1">
+                    {navLinks.map((link) => {
+                      const Icon = link.icon;
+                      return (
+                        <Link
+                          key={link.href}
+                          href={link.href}
+                          onClick={() => setMenuOpen(false)}
+                          className={navLinkClassName(link.href, pathname, true)}
+                          aria-current={isNavActive(link.href, pathname) ? "page" : undefined}
+                        >
+                          <Icon className="h-5 w-5 shrink-0" />
+                          {link.label}
+                        </Link>
+                      );
+                    })}
+                  </nav>
+
+                  <div className="my-4 border-t border-white/10" />
+
+                  <nav className="space-y-1">
+                    <Link
+                      href="/keranjang"
+                      onClick={() => setMenuOpen(false)}
+                      className={`${navLinkClassName("/keranjang", pathname, true)} justify-between`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <ShoppingCart className="h-5 w-5 shrink-0" />
+                        {t("cart")}
+                      </span>
+                      {itemCount > 0 ? (
+                        <span className="rounded-full bg-brand-orange px-2 py-0.5 text-[10px] font-bold text-white">
+                          {itemCount > 99 ? "99+" : itemCount}
+                        </span>
+                      ) : null}
+                    </Link>
+
+                    {userName ? (
+                      <>
+                        <Link
+                          href={accountHref}
+                          onClick={() => setMenuOpen(false)}
+                          className={navLinkClassName(accountHref, pathname, true)}
+                        >
+                          {isAdmin || userRole === "seller" ? (
+                            <LayoutGrid className="h-5 w-5 shrink-0" />
+                          ) : (
+                            <UserIcon className="h-5 w-5 shrink-0" />
+                          )}
+                          {t("dashboard")}
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => void logout()}
+                          className={`${navLinkClassName("/logout", pathname, true)} w-full text-left`}
+                        >
+                          <LogOut className="h-5 w-5 shrink-0" />
+                          {t("logout")}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <Link
+                          href="/login"
+                          onClick={() => setMenuOpen(false)}
+                          className={navLinkClassName("/login", pathname, true)}
+                        >
+                          <LogIn className="h-5 w-5 shrink-0" />
+                          {t("login")}
+                        </Link>
+                        <Link
+                          href="/register-pembeli"
+                          onClick={() => setMenuOpen(false)}
+                          className={navLinkClassName("/register-pembeli", pathname, true)}
+                        >
+                          <UserIcon className="h-5 w-5 shrink-0" />
+                          {t("register")}
+                        </Link>
+                      </>
+                    )}
+                  </nav>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </header>
   );
 }

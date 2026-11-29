@@ -23,7 +23,7 @@ export default function LanguageSwitcher({ variant = "light" }: { variant?: Vari
     variant === "navbar"
       ? "flex items-center gap-1.5 text-sm font-medium text-white"
       : variant === "compact"
-        ? "flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/10"
+        ? "flex h-11 w-11 items-center justify-center rounded-full text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange"
         : variant === "auth"
           ? "flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-sm font-medium text-navy-900 shadow-sm"
           : "flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-navy-900";

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   LayoutGrid,
@@ -137,6 +138,7 @@ function categoryColor(name: string, color?: string | null) {
 
 export default function DashboardPage() {
   const { t } = useLanguage();
+  const pathname = usePathname();
   const [stats, setStats] = useState({ sellers: 0, activeSellers: 0, buyers: 0, products: 0, categories: 0 });
   const [categorySales, setCategorySales] = useState<CategorySlice[]>([]);
   const [popularProducts, setPopularProducts] = useState<PopularProduct[]>([]);
@@ -568,7 +570,7 @@ export default function DashboardPage() {
         </div>
         <nav className="flex-1 space-y-1">
           {navItems.map((item) => {
-            const active = item.href === "/admin/dashboard";
+            const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.label}
@@ -803,7 +805,7 @@ export default function DashboardPage() {
                   <p className="mt-0.5 text-xs text-slate-500">{t("admin.topSoldSubtitle")}</p>
                 </div>
                 <Link href="/admin/kategori" className="flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline">
-                  {t("admin.manage")} <ArrowUpRight className="h-3.5 w-3.5" />
+                  {t("admin.manageCategories")} <ArrowUpRight className="h-3.5 w-3.5" />
                 </Link>
               </div>
               <div className="divide-y divide-slate-100">

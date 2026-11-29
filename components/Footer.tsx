@@ -73,7 +73,7 @@ export default function Footer() {
               >
                 <Instagram className="h-4 w-4" />
               </a>
-              <a className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:bg-white/10" href="#">
+              <a className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-700 hover:bg-white/10" href="https://x.com/" target="_blank" rel="noopener noreferrer" aria-label="X / Twitter">
                 <Twitter className="h-4 w-4" />
               </a>
             </div>

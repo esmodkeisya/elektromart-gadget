@@ -28,7 +28,7 @@ import {
 } from "@/lib/data";
 import {
   applyLiveProduct,
-  applyLiveProducts,
+  liveCatalog,
   recordToProduct,
   useLiveProducts,
 } from "@/hooks/useLiveProducts";
@@ -110,16 +110,17 @@ export default function ProductDetail({ productId }: { productId: string }) {
 
   const related = useMemo(() => {
     if (!product) return [];
-    let list: Product[] = [];
-    const mock = getProductById(productId);
-    if (mock) {
-      list = getRelatedProducts(applyLiveProduct(mock, live));
-    } else {
-      list = uniqueProducts([...bestSellerProducts, ...flashSaleProducts, ...heroProducts])
-        .filter((p) => p.category && p.category === product.category)
+    const catalog = liveCatalog(live);
+    if (catalog.length) {
+      return catalog
+        .filter((item) => item.id !== product.id && item.category === product.category)
         .slice(0, 4);
     }
-    return applyLiveProducts(list, live);
+    const mock = getProductById(productId);
+    if (mock) return getRelatedProducts(applyLiveProduct(mock, live));
+    return uniqueProducts([...bestSellerProducts, ...flashSaleProducts, ...heroProducts])
+      .filter((p) => p.category && p.category === product.category)
+      .slice(0, 4);
   }, [product, productId, live]);
 
   useEffect(() => {
@@ -152,27 +153,29 @@ export default function ProductDetail({ productId }: { productId: string }) {
     <main>
       <Navbar />
 
-      <div className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
+      <div className="mx-auto max-w-7xl px-4 py-4 pb-24 sm:px-6 sm:pb-4 lg:px-8">
         {/* Breadcrumb */}
-        <nav className="flex items-center gap-1 text-sm text-slate-500">
-          <Link href="/beranda" className="hover:text-navy-900">
+        <nav className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-sm text-slate-500">
+          <Link href="/beranda" className="shrink-0 hover:text-navy-900">
             <ProductDetailText id="home" />
           </Link>
-          <ChevronRight className="h-3.5 w-3.5" />
-          <span><ProductDetailText id="products" /></span>
-          <ChevronRight className="h-3.5 w-3.5" />
-          <span className="text-slate-700">{product.name}</span>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+          <span className="shrink-0"><ProductDetailText id="products" /></span>
+          <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+          <span className="min-w-0 truncate text-slate-700">{product.name}</span>
         </nav>
 
         {/* Gambar + Info utama + Toko */}
         <div className="mt-4 grid gap-5 lg:grid-cols-[1.3fr_1.2fr_0.7fr]">
-          <ProductGallery
-            images={product.images ?? [product.image]}
-            alt={product.name}
-          />
+          <div className="min-w-0">
+            <ProductGallery
+              images={product.images ?? [product.image]}
+              alt={product.name}
+            />
+          </div>
 
           {/* Panel info produk */}
-          <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-card">
+          <div className="min-w-0 rounded-2xl border border-slate-100 bg-white p-4 shadow-card sm:p-6">
             {product.badge === "Original" ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-600">
                 <ShieldCheck className="h-3.5 w-3.5" /> <ProductDetailText id="original" />
@@ -183,7 +186,7 @@ export default function ProductDetail({ productId }: { productId: string }) {
               </span>
             ) : null}
 
-            <h1 className="mt-3 text-2xl font-bold text-navy-900">
+            <h1 className="mt-3 break-words text-xl font-bold leading-snug text-navy-900 sm:text-2xl">
               {product.name}
             </h1>
 
@@ -252,7 +255,7 @@ export default function ProductDetail({ productId }: { productId: string }) {
           </div>
 
           {/* Kartu toko + jaminan */}
-          <div className="flex flex-col gap-4">
+          <div className="flex min-w-0 flex-col gap-4">
             <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-card">
               <div className="flex items-center gap-3">
                 <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-blue-50 text-brand-blue">
@@ -319,7 +322,7 @@ export default function ProductDetail({ productId }: { productId: string }) {
 
         {/* Deskripsi + Ulasan */}
         <div className="mt-6 grid gap-5 lg:grid-cols-[1.6fr_1fr]">
-          <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-card">
+          <div className="min-w-0 rounded-2xl border border-slate-100 bg-white p-4 shadow-card sm:p-6">
             <h2 className="text-lg font-bold text-navy-900">
               <ProductDetailText id="product.description" />
             </h2>
@@ -345,7 +348,7 @@ export default function ProductDetail({ productId }: { productId: string }) {
             )}
           </div>
 
-          <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-card">
+          <div className="min-w-0 rounded-2xl border border-slate-100 bg-white p-4 shadow-card sm:p-6">
             <h2 className="text-lg font-bold text-navy-900">
               <ProductDetailText id="product.buyerReviews" />
             </h2>

@@ -52,6 +52,7 @@ export function recordToProduct(record: ProductRecord): Product {
   );
   return {
     id: record.id,
+    sellerId: record.seller_id,
     name: record.name || "Produk",
     price: Number(record.price) || 0,
     image: record.image_url || images[0] || "",
@@ -86,6 +87,7 @@ export function applyLiveProduct(product: Product, live: ProductRecord[]): Produ
   const images = [db.image_url, ...(db.images ?? [])].filter(Boolean) as string[];
   return {
     ...product,
+    sellerId: db.seller_id || product.sellerId,
     name: db.name || product.name,
     rating: db.rating === undefined ? product.rating : Number(db.rating) || 0,
     reviewCount:
@@ -115,4 +117,14 @@ export function applyLiveProduct(product: Product, live: ProductRecord[]): Produ
 
 export function applyLiveProducts(products: Product[], live: ProductRecord[]): Product[] {
   return products.map((p) => applyLiveProduct(p, live));
+}
+
+/** Katalog dari database saja; mock dipakai hanya saat API belum tersedia. */
+export function liveCatalog(live: ProductRecord[]): Product[] {
+  return live.filter((record) => record.status === "active").map(recordToProduct);
+}
+
+export function useLiveCatalog(fallback: Product[]): Product[] {
+  const live = useLiveProducts();
+  return live.length ? liveCatalog(live) : fallback;
 }

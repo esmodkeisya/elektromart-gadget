@@ -14,7 +14,6 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import TopBar from "../components/TopBar";
 import { api } from "@/lib/api";
 import { buildWorkbook, downloadWorkbook, excelDate, reportDate, reportDateTime } from "@/lib/report";
 import type { CellValue, ReportMeta, SummaryLine, SummarySpec, TableSpec } from "@/lib/report";
@@ -573,7 +572,6 @@ export default function Finance() {
       <div className="flex flex-wrap items-start justify-between gap-4 px-4 pb-2 pt-5 sm:px-6 sm:pt-8 lg:px-8">
         <h1 className="text-2xl font-bold tracking-tight text-seller-ink sm:text-[28px]">{t("seller.financeWallet")}</h1>
         <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:flex-col sm:items-end sm:gap-3">
-          <TopBar variant="inline" />
           <button
             type="button"
             onClick={handleDownload}

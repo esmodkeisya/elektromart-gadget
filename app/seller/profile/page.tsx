@@ -2,7 +2,6 @@
 
 import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { Check, ImagePlus, Upload } from "lucide-react";
-import TopBar from "../components/TopBar";
 import { useLanguage } from "@/lib/i18n";
 import { api } from "@/lib/api";
 import { localAuth } from "@/lib/localAuth";
@@ -127,8 +126,6 @@ export default function SellerProfile() {
 
   return (
     <div className="flex flex-1 flex-col bg-seller-canvas md:overflow-y-auto">
-      <TopBar placeholder={t("seller.searchOrdersProducts")} />
-
       <form onSubmit={handleSubmit} className="px-5 pb-10 pt-5 sm:px-8 sm:pt-6">
         <div className="mx-auto max-w-[900px]">
           <div className="mb-6">

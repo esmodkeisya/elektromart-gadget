@@ -37,7 +37,7 @@ export default function ProductGallery({ images, alt }: ProductGalleryProps) {
 
   return (
     <div className="space-y-3">
-      <div className="relative aspect-square overflow-hidden rounded-2xl bg-slate-50">
+      <div className="relative aspect-[4/3] w-full max-h-[60vh] overflow-hidden rounded-2xl bg-slate-50 sm:aspect-square">
         <ProductImage
           src={images[activeIndex]}
           alt={`${alt} - gambar ${activeIndex + 1}`}
@@ -54,7 +54,7 @@ export default function ProductGallery({ images, alt }: ProductGalleryProps) {
           onClick={() => moveThumbnails("previous")}
           disabled={!canGoPrevious}
           aria-label="Gambar sebelumnya"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-navy-900 transition hover:border-brand-blue hover:text-brand-blue disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-navy-900 transition hover:border-brand-blue hover:text-brand-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange disabled:cursor-not-allowed disabled:opacity-35"
         >
           <ChevronLeft className="h-5 w-5" />
         </button>
@@ -71,7 +71,7 @@ export default function ProductGallery({ images, alt }: ProductGalleryProps) {
                 onClick={() => selectImage(imageIndex)}
                 aria-label={`Pilih gambar ${imageIndex + 1}`}
                 aria-pressed={isActive}
-                className={`relative aspect-square overflow-hidden rounded-lg border-2 bg-slate-50 transition ${
+                className={`relative aspect-square w-full min-w-0 overflow-hidden rounded-lg border-2 bg-slate-50 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange ${
                   isActive
                     ? "border-brand-blue"
                     : "border-transparent hover:border-slate-300"
@@ -94,7 +94,7 @@ export default function ProductGallery({ images, alt }: ProductGalleryProps) {
           onClick={() => moveThumbnails("next")}
           disabled={!canGoNext}
           aria-label="Gambar berikutnya"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-navy-900 transition hover:border-brand-blue hover:text-brand-blue disabled:cursor-not-allowed disabled:opacity-35"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-navy-900 transition hover:border-brand-blue hover:text-brand-blue focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-orange disabled:cursor-not-allowed disabled:opacity-35"
         >
           <ChevronRight className="h-5 w-5" />
         </button>

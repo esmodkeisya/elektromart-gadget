@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400" role="img" aria-label="Produk">
+  <rect width="400" height="400" fill="#F1F5F9"/>
+  <rect x="56" y="56" width="288" height="288" rx="32" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="4"/>
+  <path d="M132 176h136a12 12 0 0 1 12 12v80a12 12 0 0 1-12 12H132a12 12 0 0 1-12-12v-80a12 12 0 0 1 12-12Z" fill="#DBEAFE"/>
+  <path d="M168 176v-20a32 32 0 0 1 64 0v20" fill="none" stroke="#2563EB" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="200" cy="222" r="16" fill="#2563EB"/>
+  <text x="200" y="302" text-anchor="middle" font-family="Arial, sans-serif" font-size="22" font-weight="700" fill="#64748B">Produk</text>
+</svg>

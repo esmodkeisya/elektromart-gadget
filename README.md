@@ -1,6 +1,6 @@
 # ElektroMart
 
-Aplikasi e-commerce gadget berbasis **Next.js 14 (App Router)** di frontend dan **Express + Prisma + MySQL** di backend (`server/`).
+Sebuah website marketplace khusus gadget yang menggunakan metode pembayaran digital bernama ElektroMart.
 
 ## Fitur utama
 

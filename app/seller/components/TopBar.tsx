@@ -9,7 +9,6 @@ import LanguageSwitcher from "@/components/LanguageSwitcher";
 import SellerAvatar from "./SellerAvatar";
 
 interface TopBarProps {
-  title: string;
   drawerOpen: boolean;
   onMenuClick: () => void;
   menuButtonRef?: RefObject<HTMLButtonElement>;
@@ -29,7 +28,7 @@ type AppNotification = {
 
 const SEEN_KEY = "elektromart-seller-orders-seen";
 
-export default function TopBar({ title, drawerOpen, onMenuClick, menuButtonRef }: TopBarProps) {
+export default function TopBar({ drawerOpen, onMenuClick, menuButtonRef }: TopBarProps) {
   const router = useRouter();
   const { t, language } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -112,7 +111,7 @@ export default function TopBar({ title, drawerOpen, onMenuClick, menuButtonRef }
         {drawerOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
       </button>
 
-      <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-seller-ink sm:text-base">{title}</h1>
+      <div className="flex-1" />
 
       <div className="hidden lg:block">
         <LanguageSwitcher variant="light" />

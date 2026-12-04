@@ -8,7 +8,7 @@ if (!SECRET) {
 const EXPIRES_IN = process.env.JWT_EXPIRES_IN || "30d";
 
 function signToken(userId) {
-  return jwt.sign({ sub: userId }, SECRET, { expiresIn: EXPIRES_IN });
+  return jwt.sign({ sub: String(userId) }, SECRET, { expiresIn: EXPIRES_IN });
 }
 
 const RESET_PURPOSE = "password-reset";
@@ -17,7 +17,7 @@ const RESET_EXPIRES_IN = process.env.JWT_RESET_EXPIRES_IN || "1h";
 // Token reset sengaja diberi `purpose` agar tidak bisa dipakai sebagai token sesi.
 function signResetToken(userId, version = 0) {
   return jwt.sign(
-    { sub: userId, purpose: RESET_PURPOSE, ver: Number(version) || 0 },
+    { sub: String(userId), purpose: RESET_PURPOSE, ver: Number(version) || 0 },
     SECRET,
     { expiresIn: RESET_EXPIRES_IN },
   );
@@ -71,6 +71,11 @@ async function requireUser(req, res, next) {
     if (!token) return res.status(401).json({ error: "Sesi tidak ditemukan. Silakan login." });
     const ok = await loadContext(req, token);
     if (!ok) return res.status(401).json({ error: "Sesi tidak valid. Silakan login ulang." });
+    // Akun nonaktif (termasuk kurir yang belum disetujui admin) tidak boleh
+    // memakai API meskipun masih memegang token lama.
+    if (req.profile?.account_status && req.profile.account_status !== "active") {
+      return res.status(403).json({ error: "Akun Anda belum aktif atau telah dinonaktifkan." });
+    }
     next();
   } catch (err) {
     res.status(401).json({ error: err.message || "Autentikasi gagal." });

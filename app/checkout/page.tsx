@@ -32,6 +32,8 @@ import {
 } from "@/lib/shipping";
 import ShippingBreakdownPanel from "@/components/checkout/ShippingBreakdown";
 import { useLanguage } from "@/lib/i18n";
+import { getFlashSalePrice, useLiveProducts } from "@/hooks/useLiveProducts";
+import { cityFromAddress } from "@/lib/location";
 
 type Courier = {
   name: string;
@@ -43,10 +45,14 @@ type Courier = {
   mode: ShippingService["mode"];
 };
 
+const QRIS_MAX_AMOUNT = 10_000_000;
+const QRIS_PAYMENT_METHODS = ["QRIS", "DANA", "OVO"];
+
 export default function CheckoutPage() {
   const router = useRouter();
   const { t } = useLanguage();
-  const { items, subtotal, setCheckoutDetail } = useCart();
+  const { items, setCheckoutDetail } = useCart();
+  const liveProducts = useLiveProducts();
   const paymentGroups = [
     {
       group: "bank" as const,
@@ -119,9 +125,53 @@ export default function CheckoutPage() {
       .catch(() => undefined);
   }, []);
 
+  // Harga, berat, dan dimensi mengikuti data produk di database (bukan data
+  // keranjang lama) supaya pembayaran & ongkir memakai data terbaru.
+  const checkoutItems = useMemo(
+    () =>
+      items.map((item) => {
+        const db =
+          liveProducts.find((p) => p.id === item.id) ||
+          liveProducts.find(
+            (p) => p.name && p.name.toLowerCase() === item.name.toLowerCase()
+          );
+        if (!db) return item;
+        return {
+          ...item,
+          name: db.name || item.name,
+          price: getFlashSalePrice(db) ?? (Number(db.price) || item.price),
+          image: db.image_url || item.image,
+          weightKg: db.weight_kg ?? item.weightKg,
+          lengthCm: db.length_cm ?? item.lengthCm,
+          widthCm: db.width_cm ?? item.widthCm,
+          heightCm: db.height_cm ?? item.heightCm,
+        };
+      }),
+    [items, liveProducts]
+  );
+
+  const effectiveSubtotal = useMemo(
+    () => checkoutItems.reduce((sum, item) => sum + item.price * item.qty, 0),
+    [checkoutItems]
+  );
+
+  // Kota asal pengiriman mengikuti alamat seller pemilik produk di keranjang.
+  const shipFromCity = useMemo(() => {
+    for (const item of items) {
+      const db =
+        liveProducts.find((p) => p.id === item.id) ||
+        liveProducts.find(
+          (p) => p.name && p.name.toLowerCase() === item.name.toLowerCase()
+        );
+      const city = cityFromAddress(db?.store_address);
+      if (city) return city;
+    }
+    return "";
+  }, [items, liveProducts]);
+
   const quoteItems = useMemo<ShippingQuoteItem[]>(
     () =>
-      items.map((item) => ({
+      checkoutItems.map((item) => ({
         qty: item.qty,
         price: item.price,
         weightKg: item.weightKg || 1,
@@ -129,14 +179,13 @@ export default function CheckoutPage() {
         widthCm: item.widthCm || 15,
         heightCm: item.heightCm || 10,
       })),
-    [items]
+    [checkoutItems]
   );
 
   const etaKeyFor = (service: ShippingService) => {
     if (service.mode === "instant") return "checkout.etaToday";
     if (service.mode === "cargo") return "checkout.etaCargo";
     if (service.name === "SiCepat REG") return "checkout.etaFast";
-    if (service.name === "DHL Express" || service.name === "FedEx International") return "checkout.etaInternational";
     return "checkout.etaDays";
   };
 
@@ -182,13 +231,15 @@ export default function CheckoutPage() {
   const shippingFee = quote.baseFee;
   const insuranceFee = quote.insuranceFee;
   const packingFee = quote.packingFee;
-  const total = subtotal + shippingFee + insuranceFee + packingFee;
+  const total = effectiveSubtotal + shippingFee + insuranceFee + packingFee;
 
   const activePayment =
     paymentGroups
       .find((g) => g.group === paymentGroup)
       ?.methods.find((m) => m.name === selectedMethod) ??
     paymentGroups[0].methods[0];
+  const qrisAmountLimitExceeded =
+    total > QRIS_MAX_AMOUNT && QRIS_PAYMENT_METHODS.includes(activePayment.name);
 
   if (items.length === 0) {
     return (
@@ -232,6 +283,10 @@ export default function CheckoutPage() {
       setError(t("checkout.errorPayment"));
       return;
     }
+    if (qrisAmountLimitExceeded) {
+      setError(t("checkout.qrisLimitExceeded"));
+      return;
+    }
     if (!agree) {
       setError(t("checkout.errorAgree"));
       return;
@@ -243,7 +298,7 @@ export default function CheckoutPage() {
       const { order } = await api<{ order: OrderRecord }>("/api/orders", {
         method: "POST",
         body: JSON.stringify({
-          items: items.map((i) => ({
+          items: checkoutItems.map((i) => ({
             product_id: i.id,
             product_name: i.name,
             product_image: i.image,
@@ -269,8 +324,8 @@ export default function CheckoutPage() {
       const detail: CheckoutDetail = {
         orderId: order.order_number,
         orderDbId: order.id,
-        items,
-        subtotal: Number(order.subtotal || subtotal),
+        items: checkoutItems,
+        subtotal: Number(order.subtotal || effectiveSubtotal),
         shippingFee: Number(order.shipping_fee || shippingFee),
         insuranceFee: Number(order.insurance_fee || insuranceFee),
         total: Number(order.total || total),
@@ -656,6 +711,11 @@ export default function CheckoutPage() {
                   <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
                   {paymentGroups.find((g) => g.group === paymentGroup)?.note}
                 </p>
+                {qrisAmountLimitExceeded && (
+                  <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
+                    {t("checkout.qrisLimitExceeded")}
+                  </p>
+                )}
               </div>
             </section>
 
@@ -689,7 +749,7 @@ export default function CheckoutPage() {
               </div>
 
               <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 px-5">
-                {items.map((item) => (
+                {checkoutItems.map((item) => (
                   <div key={item.id} className="flex items-center gap-3 py-3">
                     <div className="relative shrink-0">
                       <Image
@@ -715,7 +775,7 @@ export default function CheckoutPage() {
               </div>
 
               <div className="border-t border-slate-100 px-5 pt-4 text-sm">
-                <SummaryRow label={t("pay.subtotal")} value={formatRupiah(subtotal)} />
+                <SummaryRow label={t("pay.subtotal")} value={formatRupiah(effectiveSubtotal)} />
                 <SummaryRow
                   label={t("checkout.insurance")}
                   value={insuranceSelected ? formatRupiah(insuranceFee) : "-"}
@@ -755,7 +815,8 @@ export default function CheckoutPage() {
                   <Clock className="h-3.5 w-3.5" /> {t("checkout.payIn24h")}
                 </div>
                 <div className="mt-1 flex items-center justify-center gap-1.5 text-[11px] text-slate-400">
-                  <Package className="h-3.5 w-3.5" /> {t("checkout.shipFromJakarta")}
+                  <Package className="h-3.5 w-3.5" />{" "}
+                  {t("checkout.shipFrom")} {shipFromCity || "Indonesia"}
                 </div>
               </div>
             </div>

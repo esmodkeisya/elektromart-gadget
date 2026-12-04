@@ -4,7 +4,7 @@ import { ChangeEvent, FormEvent, useEffect, useState } from "react";
 import { Check, ImagePlus, Upload } from "lucide-react";
 import { useLanguage } from "@/lib/i18n";
 import { api } from "@/lib/api";
-import { localAuth } from "@/lib/localAuth";
+import { localAuth, notifyProfileUpdated } from "@/lib/localAuth";
 
 interface Schedule {
   dayKey: string;
@@ -101,7 +101,7 @@ export default function SellerProfile() {
     setIsSaving(true);
     setError("");
     try {
-      await api("/api/profile", {
+      const saved = await api<{ profile: { full_name: string | null; avatar_url: string | null } }>("/api/profile", {
         method: "PATCH",
         body: JSON.stringify({
           store_name: storeName,
@@ -110,6 +110,7 @@ export default function SellerProfile() {
           ...extra,
         }),
       });
+      notifyProfileUpdated(saved.profile);
       setSaved(true);
       window.setTimeout(() => setSaved(false), 2400);
     } catch (requestError) {

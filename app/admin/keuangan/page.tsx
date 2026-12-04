@@ -770,22 +770,22 @@ export default function AdminKeuangan() {
             </p>
           </div>
 
-          <div className="rounded-2xl bg-admin-navy p-5 text-white">
+          <div className="rounded-2xl bg-white p-5 shadow-card">
             <div className="mb-4 flex items-center justify-between">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10 text-admin-accent">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#FEF3C7] text-[#D97706]">
                 <Percent size={18} />
               </span>
-              <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-semibold text-white/80">
+              <span className="rounded-full bg-[#E9F8EF] px-2.5 py-0.5 text-[11px] font-semibold text-[#16A34A]">
                 {t("adminFinance.settledRevenue")}
               </span>
             </div>
-            <p className="text-sm text-white/70">{t("adminFinance.platformFee")}</p>
-            <p className="mt-1 text-2xl font-bold">{formatRupiah(data.summary.platformRevenue)}</p>
-            <p className="mt-1 text-xs text-white/60">
+            <p className="text-sm text-admin-muted">{t("adminFinance.platformFee")}</p>
+            <p className="mt-1 text-2xl font-bold text-admin-ink">{formatRupiah(data.summary.platformRevenue)}</p>
+            <p className="mt-1 text-xs text-admin-muted">
               {t("adminFinance.settledRevenue")}: {formatRupiah(data.summary.settledRevenue)} · {t("adminFinance.heldRevenue")}:{" "}
               {formatRupiah(data.summary.heldRevenue)}
             </p>
-            <p className="mt-0.5 text-xs text-white/60">
+            <p className="mt-0.5 text-xs text-admin-muted">
               {t("adminFinance.ledgerFeeHint", { amount: formatRupiah(data.summary.ledgerFee) })}
             </p>
           </div>

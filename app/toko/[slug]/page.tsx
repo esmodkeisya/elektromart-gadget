@@ -113,7 +113,7 @@ export default function StorePage() {
   }, [liveProducts, store]);
 
   const storeName = store?.store_name || store?.full_name || storeSlug || "Toko";
-  const location = store?.store_address || "Jakarta";
+  const location = store?.store_address || "Indonesia";
   const rating = Number(store?.rating) || 0;
   const reviewCount = Number(store?.review_count) || 0;
   const ratingBars = useMemo(() => {
@@ -173,7 +173,7 @@ export default function StorePage() {
                 </div>
               </div>
               {reviewCount > 0 ? (
-                <div className="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-2.5 sm:mb-1">
+                <div className="mt-4 flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-2.5 sm:mb-1">
                   <Star className="h-5 w-5 fill-amber-400 text-amber-400" />
                   <div>
                     <p className="text-lg font-bold leading-none text-navy-900">{rating.toFixed(1)}</p>
@@ -181,7 +181,7 @@ export default function StorePage() {
                   </div>
                 </div>
               ) : (
-                <div className="rounded-xl bg-slate-50 px-4 py-2.5 sm:mb-1">
+                <div className="mt-4 rounded-xl bg-slate-50 px-4 py-2.5 sm:mb-1">
                   <p className="text-xs text-slate-500">{t("product.noReviews")}</p>
                 </div>
               )}

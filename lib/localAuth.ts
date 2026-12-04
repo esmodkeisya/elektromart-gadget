@@ -7,6 +7,18 @@
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "";
 const TOKEN_KEY = "elektromart_token";
 const USER_KEY = "elektromart_user";
+export const PROFILE_UPDATED_EVENT = "elektromart:profile-updated";
+
+export type ProfileUpdateData = {
+  full_name?: string | null;
+  avatar_url?: string | null;
+};
+
+export function notifyProfileUpdated(profile?: ProfileUpdateData) {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent<ProfileUpdateData>(PROFILE_UPDATED_EVENT, { detail: profile }));
+  }
+}
 
 export type ShimError = { message: string } | null;
 type UserResult = { data: { user: any | null }; error: ShimError };
@@ -164,6 +176,12 @@ const auth = {
         body: JSON.stringify({ email, password, data: options?.data ?? {} }),
       });
       if (!ok) return { data: { user: null, session: null }, error: errorOf(payload, "Registrasi gagal.") };
+      if (payload?.pending) {
+        return {
+          data: { user: null, session: null, pending: true, message: payload.message },
+          error: null as ShimError,
+        };
+      }
       setSession(payload.user, payload.session.access_token);
       emit("SIGNED_IN");
       return { data: { user: payload.user, session: payload.session }, error: null };
@@ -329,6 +347,7 @@ class ProfileQuery {
           body: JSON.stringify(this.payload),
         });
         if (!ok) return { data: null, error: errorOf(payload, "Gagal memperbarui profil.") };
+        notifyProfileUpdated(payload.data);
         return { data: payload.data ?? null, error: null };
       }
       const { ok, payload } = await request("/api/profiles", {
@@ -336,6 +355,7 @@ class ProfileQuery {
         body: JSON.stringify(this.payload),
       });
       if (!ok) return { data: null, error: errorOf(payload, "Gagal menyimpan profil.") };
+      notifyProfileUpdated(payload.data);
       return { data: payload.data ?? null, error: null };
     } catch {
       return { data: null, error: { message: "Backend tidak dapat dihubungi." } };

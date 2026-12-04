@@ -116,6 +116,8 @@ export default function LoginPage() {
       router.push("/admin/dashboard");
     } else if (role === "seller") {
       router.push("/seller/produk/tambahproduk");
+    } else if (role === "courier") {
+      router.push("/courier/dashboard");
     } else {
       router.push("/beranda");
     }
@@ -209,6 +211,20 @@ export default function LoginPage() {
             className="font-bold text-brand-blue transition-colors hover:text-navy-900"
           >
             {t("registerNow")}
+          </a>
+        </p>
+
+        <p className="text-center text-xs text-slate-400">
+          Ingin menjadi kurir?{" "}
+          <a
+            href="/register-kurir"
+            onClick={(e) => {
+              e.preventDefault();
+              router.push("/register-kurir");
+            }}
+            className="font-semibold text-brand-blue hover:text-navy-900"
+          >
+            Daftar kurir
           </a>
         </p>
       </form>

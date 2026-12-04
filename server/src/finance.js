@@ -1,18 +1,39 @@
 // Satu sumber kebenaran untuk semua metrik keuangan dan dashboard.
 // UI dan ekspor XLSX harus membaca payload dari modul ini, bukan menghitung ulang.
 const { prisma } = require("./prisma");
+const { isReversedPaymentStatus } = require("./payment-policy");
 
-const VALID_ORDER_STATUSES = ["paid", "shipped", "completed"];
+const VALID_ORDER_STATUSES = [
+  "paid",
+  "processing",
+  "ready_to_ship",
+  "picked_up",
+  "on_delivery",
+  "delivered",
+  "shipped",
+  "completed",
+];
 const ORDER_STATUS_LABELS = {
   waiting_payment: "Menunggu Pembayaran",
   paid: "Dibayar",
+  processing: "Diproses",
+  ready_to_ship: "Siap Dikirim",
+  picked_up: "Diambil Kurir",
+  on_delivery: "Dalam Pengiriman",
+  delivered: "Terkirim",
+  delivery_failed: "Gagal Dikirim",
   shipped: "Dikirim",
   completed: "Selesai",
   cancelled: "Dibatalkan",
 };
 const FUND_STATUS_LABELS = {
-  paid: "Tertahan",
-  shipped: "Tertahan",
+  paid: "Dapat Ditarik",
+  processing: "Dapat Ditarik",
+  ready_to_ship: "Dapat Ditarik",
+  picked_up: "Dapat Ditarik",
+  on_delivery: "Dapat Ditarik",
+  delivered: "Dapat Ditarik",
+  shipped: "Dapat Ditarik",
   completed: "Dapat Ditarik",
   cancelled: "Dibatalkan",
 };
@@ -243,10 +264,13 @@ async function buildPlatformFinance() {
 
   const orderRows = [];
   const transactions = [];
+  const paymentModeByOrderId = new Map(orders.map((order) => [order.id, order.payment_mode || null]));
   const today = wibToday();
 
   for (const order of orders) {
-    const valid = VALID_ORDER_STATUSES.includes(order.status);
+    const isSimulation = order.payment_mode === "simulation";
+    const isReversed = isReversedPaymentStatus(order.payment_status);
+    const valid = !isSimulation && !isReversed && VALID_ORDER_STATUSES.includes(order.status);
     const orderItems = itemsByOrder.get(order.id) || [];
     const productOfItem = new Map(orderItems.map((item) => [item.id, resolveProduct(item)]));
     const orderGross = grossOf(order);
@@ -256,7 +280,9 @@ async function buildPlatformFinance() {
     const shippedDate = wibParts(order.shipped_at);
     const completedDate = wibParts(order.completed_at);
     const transactionDate = paidDate || orderDate;
-    const fundStatus = FUND_STATUS_LABELS[order.status] || "Tertahan";
+    const fundStatus = isReversed
+      ? "Refund/chargeback"
+      : FUND_STATUS_LABELS[order.status] || "Tertahan";
     const estimatedClear =
       order.status === "completed"
         ? transactionDate?.date
@@ -288,6 +314,8 @@ async function buildPlatformFinance() {
         id: item.id,
         order_id: order.id,
         order_number: order.order_number,
+        payment_mode: order.payment_mode || null,
+        payment_status: order.payment_status,
         product_id: product?.id || item.product_id || null,
         product_name: product?.name || item.product_name,
         product_image: product?.image_url || item.product_image || null,
@@ -302,7 +330,13 @@ async function buildPlatformFinance() {
         fee_rate: gross > 0 ? fee / gross : n(item.seller_fee_rate) || n(order.seller_fee_rate),
         fee,
         net,
-        status: order.status === "completed" ? "settled" : "pending",
+        status: isSimulation
+          ? "simulation"
+          : isReversed
+            ? "reversed"
+            : VALID_ORDER_STATUSES.includes(order.status)
+              ? "settled"
+              : "pending",
         order_status: order.status,
         order_status_label: ORDER_STATUS_LABELS[order.status] || order.status,
         fund_status: fundStatus,
@@ -320,6 +354,8 @@ async function buildPlatformFinance() {
       id: order.id,
       order_number: order.order_number,
       status: order.status,
+      payment_mode: order.payment_mode || null,
+      payment_status: order.payment_status,
       status_label: ORDER_STATUS_LABELS[order.status] || order.status,
       fund_status: fundStatus,
       date: transactionDate?.dateTime || orderDate?.dateTime || null,
@@ -350,9 +386,14 @@ async function buildPlatformFinance() {
   }
 
   const validOrders = orderRows.filter((row) => row.valid);
-  const validTransactions = transactions.filter((row) => VALID_ORDER_STATUSES.includes(row.order_status));
-  const settledTransactions = validTransactions.filter((row) => row.order_status === "completed");
-  const pendingTransactions = validTransactions.filter((row) => row.order_status !== "completed");
+  const validTransactions = transactions.filter(
+    (row) =>
+      row.payment_mode !== "simulation" &&
+      !isReversedPaymentStatus(row.payment_status) &&
+      VALID_ORDER_STATUSES.includes(row.order_status)
+  );
+  const settledTransactions = validTransactions.filter((row) => VALID_ORDER_STATUSES.includes(row.order_status));
+  const pendingTransactions = validTransactions.filter((row) => !VALID_ORDER_STATUSES.includes(row.order_status));
   const sum = (list, key) => list.reduce((total, row) => total + n(row[key]), 0);
 
   const gross = sum(validTransactions, "gross");
@@ -399,6 +440,15 @@ async function buildPlatformFinance() {
     availablePlatformBalance: Math.max(0, platformBalanceRaw),
     platformDeficit: Math.max(0, -platformBalanceRaw),
     totalOrders: orders.length,
+    simulationOrders: orders.filter(
+      (row) => row.payment_mode === "simulation" && VALID_ORDER_STATUSES.includes(row.status)
+    ).length,
+    reversedPaymentOrders: orders.filter(
+      (row) =>
+        row.payment_mode !== "simulation" &&
+        isReversedPaymentStatus(row.payment_status) &&
+        VALID_ORDER_STATUSES.includes(row.status)
+    ).length,
     validOrders: validOrders.length,
     activeOrders: validOrders.filter((row) => ["paid", "shipped"].includes(row.status)).length,
     completedOrders: validOrders.filter((row) => row.status === "completed").length,
@@ -529,21 +579,23 @@ async function buildPlatformFinance() {
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count);
 
-  const ledgerRows = ledger.map((row) => ({
-    id: row.id,
-    order_id: row.order_id,
-    order_number: row.order_number,
-    seller_id: row.seller_id,
-    seller_name: nameOf(row.seller_id) || "Seller",
-    type: row.type === "seller_fee_reversal" ? "Pembalikan Fee Seller" : row.type === "seller_fee" ? "Fee Seller" : row.type,
-    type_raw: row.type,
-    amount: n(row.amount),
-    status: row.status,
-    status_label: { held: "Ditahan", settled: "Settled", cancelled: "Dibatalkan", reversed: "Dibalik" }[row.status] || row.status,
-    description: row.description,
-    created_at: row.created_at,
-    date: wibParts(row.created_at)?.dateTime || null,
-  }));
+  const ledgerRows = ledger
+    .filter((row) => paymentModeByOrderId.get(row.order_id) !== "simulation")
+    .map((row) => ({
+      id: row.id,
+      order_id: row.order_id,
+      order_number: row.order_number,
+      seller_id: row.seller_id,
+      seller_name: nameOf(row.seller_id) || "Seller",
+      type: row.type === "seller_fee_reversal" ? "Pembalikan Fee Seller" : row.type === "seller_fee" ? "Fee Seller" : row.type,
+      type_raw: row.type,
+      amount: n(row.amount),
+      status: row.status,
+      status_label: { held: "Ditahan", settled: "Settled", cancelled: "Dibatalkan", reversed: "Dibalik" }[row.status] || row.status,
+      description: row.description,
+      created_at: row.created_at,
+      date: wibParts(row.created_at)?.dateTime || null,
+    }));
 
   const ledgerFee = ledgerRows
     .filter((row) => (row.type_raw === "seller_fee" && ["held", "settled"].includes(row.status)) || (row.type_raw === "seller_fee_reversal" && row.status === "settled"))
@@ -602,8 +654,8 @@ async function sellerFeeProfile(sellerId, snapshot) {
 async function buildSellerFinance(sellerId, snapshot) {
   const data = snapshot || (await buildPlatformFinance());
   const transactions = data.transactions.filter((row) => row.seller_id === sellerId);
-  const settled = transactions.filter((row) => row.order_status === "completed");
-  const pending = transactions.filter((row) => row.order_status !== "completed");
+  const settled = transactions.filter((row) => VALID_ORDER_STATUSES.includes(row.order_status));
+  const pending = transactions.filter((row) => !VALID_ORDER_STATUSES.includes(row.order_status));
   const sum = (list, key) => list.reduce((total, row) => total + n(row[key]), 0);
   const settledBalance = sum(settled, "net");
   const pendingBalance = sum(pending, "net");

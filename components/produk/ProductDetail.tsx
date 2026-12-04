@@ -33,6 +33,7 @@ import {
   useLiveProducts,
 } from "@/hooks/useLiveProducts";
 import { api, type ReviewMedia, type ReviewRecord } from "@/lib/api";
+import { slugify } from "@/lib/slugify";
 
 export default function ProductDetail({ productId }: { productId: string }) {
   const live = useLiveProducts();
@@ -128,8 +129,8 @@ export default function ProductDetail({ productId }: { productId: string }) {
   }, [product]);
 
   const store = product?.store ?? {
-    name: "Jaya store",
-    location: "Jakarta",
+    name: "Toko",
+    location: "Indonesia",
     rating: product?.rating ?? 4.8,
     verified: true,
   };
@@ -262,8 +263,8 @@ export default function ProductDetail({ productId }: { productId: string }) {
                   <StoreIcon className="h-5 w-5" />
                 </span>
                 <div>
-                  <p className="font-semibold text-navy-900">{store.name}</p>
-                  <p className="text-xs text-slate-500">{store.location}</p>
+                  <p className="font-semibold text-navy-900">{store.name || "Toko"}</p>
+                  <p className="text-xs text-slate-500">{store.location || "Indonesia"}</p>
                 </div>
               </div>
               <div className="mt-3 flex items-center gap-2 text-xs">
@@ -277,7 +278,7 @@ export default function ProductDetail({ productId }: { productId: string }) {
                 </span>
               </div>
               <Link
-                href="/toko/jaya-store"
+                href={`/toko/${slugify(store.name || "toko")}`}
                 className="mt-4 block w-full rounded-lg border border-slate-200 py-2.5 text-center text-sm font-semibold text-navy-900 hover:bg-slate-50"
               >
                 <ProductDetailText id="product.visitStore" />

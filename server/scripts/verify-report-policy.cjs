@@ -55,8 +55,27 @@ async function main() {
   });
 
   check("K6", "Pesanan batal tetap dihitung sebagai historis", () => {
-    assert.strictEqual(s.validOrders + s.cancelledOrders + s.waitingOrders, s.totalOrders);
+    const ordersInRevenueLifecycle = snapshot.orders.filter((row) =>
+      finance.VALID_ORDER_STATUSES.includes(row.status)
+    ).length;
+    assert.strictEqual(
+      s.validOrders + s.simulationOrders + s.reversedPaymentOrders,
+      ordersInRevenueLifecycle
+    );
     assert.strictEqual(s.fee, s.settledFee + s.heldFee);
+  });
+
+  const simulatedOrders = await prisma.order.findMany({
+    where: { payment_mode: "simulation" },
+    select: { id: true, status: true },
+  });
+  check("K7", "Pesanan simulasi tidak masuk ke pendapatan atau ledger fee", () => {
+    const simulatedIds = new Set(simulatedOrders.map((order) => order.id));
+    const simulatedValidCount = simulatedOrders.filter((order) => finance.VALID_ORDER_STATUSES.includes(order.status)).length;
+    assert.strictEqual(s.simulationOrders, simulatedValidCount);
+    assert.strictEqual(snapshot.orders.filter((order) => simulatedIds.has(order.id) && order.valid).length, 0);
+    assert.strictEqual(snapshot.transactions.some((row) => simulatedIds.has(row.order_id)), false);
+    assert.strictEqual(snapshot.ledger.some((row) => simulatedIds.has(row.order_id)), false);
   });
 
   console.log(`\n${passed}/${passed} pemeriksaan kebijakan laporan lulus.`);

@@ -14,6 +14,7 @@ enum UserRole {
   buyer
   seller
   admin
+  courier
 }
 
 // Tabel pengguna lokal dengan autentikasi JWT + bcrypt.
@@ -30,25 +31,25 @@ model User {
 }
 
 model Profile {
-  id                 String    @id @db.Char(36)
-  role               UserRole  @default(buyer)
-  job_title          String?   @db.VarChar(120)
-  full_name          String?   @db.VarChar(255)
-  username           String?   @db.VarChar(120)
-  store_name         String?   @db.VarChar(255)
-  phone              String?   @db.VarChar(32)
-  store_address      String?   @db.Text
-  avatar_url         String?   @db.Text
-  created_at         DateTime  @default(now())
-  updated_at         DateTime  @default(now())
-  date_of_birth      DateTime? @db.Date
-  gender             String?   @db.VarChar(20)
-  bio                String?   @db.Text
-  account_status     String?   @default("active") @db.VarChar(20)
-  seller_status      String?   @db.VarChar(20)
-  store_description  String?   @db.Text
-  store_banner_url   String?   @db.Text
-  operating_hours    Json?
+  id                String    @id @db.Char(36)
+  role              UserRole  @default(buyer)
+  job_title         String?   @db.VarChar(120)
+  full_name         String?   @db.VarChar(255)
+  username          String?   @db.VarChar(120)
+  store_name        String?   @db.VarChar(255)
+  phone             String?   @db.VarChar(32)
+  store_address     String?   @db.Text
+  avatar_url        String?   @db.Text
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @default(now())
+  date_of_birth     DateTime? @db.Date
+  gender            String?   @db.VarChar(20)
+  bio               String?   @db.Text
+  account_status    String?   @default("active") @db.VarChar(20)
+  seller_status     String?   @db.VarChar(20)
+  store_description String?   @db.Text
+  store_banner_url  String?   @db.Text
+  operating_hours   Json?
 
   @@index([role])
   @@map("profiles")
@@ -88,25 +89,30 @@ model Category {
 }
 
 model Product {
-  id          String   @id @default(uuid()) @db.Char(36)
-  seller_id   String   @db.Char(36)
-  name        String   @db.VarChar(255)
-  sku         String?  @db.VarChar(120)
-  category    String?  @db.VarChar(120)
-  description String?  @db.Text
-  price       Int      @default(0)
-  stock       Int      @default(0)
-  status      String   @default("active") @db.VarChar(30)
-  image_url   String?  @db.Text
-  images      Json?
-  weight_kg   Float    @default(1)
-  length_cm   Int      @default(20)
-  width_cm    Int      @default(15)
-  height_cm   Int      @default(10)
-  is_flash_sale     Boolean @default(false)
-  flash_sale_quota  Int     @default(0)
-  created_at  DateTime @default(now())
-  updated_at  DateTime @default(now())
+  id               String   @id @default(uuid()) @db.Char(36)
+  seller_id        String   @db.Char(36)
+  name             String   @db.VarChar(255)
+  sku              String?  @db.VarChar(120)
+  category         String?  @db.VarChar(120)
+  description      String?  @db.Text
+  price            Int      @default(0)
+  stock            Int      @default(0)
+  status           String   @default("active") @db.VarChar(30)
+  image_url        String?  @db.Text
+  images           Json?
+  weight_kg        Float    @default(1)
+  length_cm        Int      @default(20)
+  width_cm         Int      @default(15)
+  height_cm        Int      @default(10)
+  is_flash_sale    Boolean  @default(false)
+  flash_sale_quota Int      @default(0)
+  flash_sale_price Int?
+  flash_sale_limit_per_buyer Int?
+  flash_sale_starts_at DateTime?
+  flash_sale_ends_at DateTime?
+  flash_sale_enabled Boolean @default(false)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @default(now())
 
   @@unique([seller_id, name])
   @@index([seller_id])
@@ -115,68 +121,81 @@ model Product {
 }
 
 model Order {
-  id              String   @id @default(uuid()) @db.Char(36)
-  buyer_id        String   @db.Char(36)
-  order_number    String   @unique @db.VarChar(60)
-  status          String   @default("waiting_payment") @db.VarChar(30)
-  payment_method  String?  @db.VarChar(120)
-  payment_group   String?  @db.VarChar(60)
-  courier         String?  @db.VarChar(120)
-  shipping_address Json?
-  shipping_eta    String?  @db.VarChar(120)
-  shipping_zone   String?  @db.VarChar(30)
-  shipping_region String?  @db.VarChar(60)
-  tracking_number String?  @db.VarChar(120)
-  shipping_deadline DateTime?
-  cancel_reason   String?  @db.Text
-  subtotal        Int      @default(0)
-  product_fee     Int      @default(0)
-  seller_fee      Int      @default(0)
-  seller_fee_rate Float    @default(0)
-  platform_revenue Int     @default(0)
-  insurance_fee      Int      @default(0)
-  shipping_fee       Int      @default(0)
-  packing_type       String   @default("none") @db.VarChar(20)
-  packing_fee        Int      @default(0)
-  distance_km        Float?
-  insurance_selected Boolean  @default(true)
-  shipping_breakdown Json?
-  stock_decremented  Boolean  @default(false)
-  total              Int      @default(0)
-  payment_mode    String?  @db.VarChar(20)
-  payment_status  String   @default("pending") @db.VarChar(30)
-  midtrans_order_id String? @db.VarChar(80)
-  midtrans_token  String?  @db.Text
-  midtrans_redirect_url String? @db.Text
-  paid_at         DateTime?
-  processed_at    DateTime?
-  shipped_at      DateTime?
-  completed_at    DateTime?
-  cancelled_at    DateTime?
-  created_at      DateTime @default(now())
-  updated_at      DateTime @default(now())
+  id                  String   @id @default(uuid()) @db.Char(36)
+  buyer_id            String   @db.Char(36)
+  order_number                 String    @unique @db.VarChar(60)
+  status                       String    @default("waiting_payment") @db.VarChar(30)
+  payment_method               String?   @db.VarChar(120)
+  payment_group                String?   @db.VarChar(60)
+  courier                      String?   @db.VarChar(120)
+  shipping_address             Json?
+  shipping_eta                 String?   @db.VarChar(120)
+  shipping_zone                String?   @db.VarChar(30)
+  shipping_region              String?   @db.VarChar(60)
+  tracking_number              String?   @db.VarChar(120)
+  shipping_deadline            DateTime?
+  cancel_reason                String?   @db.Text
+  subtotal                     Int       @default(0)
+  product_fee                  Int       @default(0)
+  seller_fee                   Int       @default(0)
+  seller_fee_rate              Float     @default(0)
+  platform_revenue             Int       @default(0)
+  insurance_fee                Int       @default(0)
+  shipping_fee                 Int       @default(0)
+  packing_type                 String    @default("none") @db.VarChar(20)
+  packing_fee                  Int       @default(0)
+  distance_km                  Float?
+  insurance_selected           Boolean   @default(true)
+  shipping_breakdown           Json?
+  stock_decremented            Boolean   @default(false)
+  total                        Int       @default(0)
+  payment_mode                 String?   @db.VarChar(20)
+  payment_status               String    @default("pending") @db.VarChar(30)
+  midtrans_order_id            String?   @db.VarChar(80)
+  midtrans_token               String?   @db.Text
+  midtrans_redirect_url        String?   @db.Text
+  // Pembayaran dual-akun Midtrans: seller menerima subtotal - fee admin,
+  // admin menerima fee admin + ongkir/asuransi/packing.
+  seller_payment_amount        Int       @default(0)
+  admin_payment_amount         Int       @default(0)
+  seller_payment_status        String    @default("pending") @db.VarChar(30)
+  admin_payment_status         String    @default("pending") @db.VarChar(30)
+  seller_midtrans_order_id     String?   @db.VarChar(80)
+  seller_midtrans_token        String?   @db.Text
+  seller_midtrans_redirect_url String?   @db.Text
+  admin_midtrans_order_id      String?   @db.VarChar(80)
+  admin_midtrans_token         String?   @db.Text
+  admin_midtrans_redirect_url  String?   @db.Text
+  paid_at                      DateTime?
+  processed_at                 DateTime?
+  shipped_at                   DateTime?
+  completed_at                 DateTime?
+  cancelled_at                 DateTime?
+  created_at                   DateTime  @default(now())
+  updated_at                   DateTime  @default(now())
 
   @@index([buyer_id])
+  @@index([status])
   @@index([created_at])
   @@map("orders")
 }
 
 model OrderItem {
-  id            String   @id @default(uuid()) @db.Char(36)
-  order_id      String   @db.Char(36)
-  product_id    String?  @db.Char(36)
-  seller_id     String?  @db.Char(36)
-  product_name  String   @db.VarChar(255)
-  product_image String?  @db.Text
-  price         Int      @default(0)
-  qty           Int      @default(1)
-  subtotal      Int      @default(0)
-  seller_fee    Int      @default(0)
-  seller_fee_rate Float  @default(0)
-  seller_net    Int      @default(0)
-  seller_tenure_months Int @default(0)
-  seller_sold_qty Int    @default(0)
-  created_at    DateTime @default(now())
+  id                   String   @id @default(uuid()) @db.Char(36)
+  order_id             String   @db.Char(36)
+  product_id           String?  @db.Char(36)
+  seller_id            String?  @db.Char(36)
+  product_name         String   @db.VarChar(255)
+  product_image        String?  @db.Text
+  price                Int      @default(0)
+  qty                  Int      @default(1)
+  subtotal             Int      @default(0)
+  seller_fee           Int      @default(0)
+  seller_fee_rate      Float    @default(0)
+  seller_net           Int      @default(0)
+  seller_tenure_months Int      @default(0)
+  seller_sold_qty      Int      @default(0)
+  created_at           DateTime @default(now())
 
   @@index([order_id])
   @@index([seller_id])
@@ -194,6 +213,82 @@ model OrderTracking {
 
   @@index([order_id])
   @@map("order_tracking")
+}
+
+// Profil tambahan khusus akun kurir. Akun dasarnya tetap ada di tabel users/profiles.
+model CourierProfile {
+  id               String   @id @default(uuid()) @db.Char(36)
+  user_id          String   @unique @db.Char(36)
+  vehicle_type     String?  @db.VarChar(60)
+  vehicle_brand    String?  @db.VarChar(80)
+  plate_number     String?  @db.VarChar(30)
+  service_area     String?  @db.VarChar(160)
+  is_available     Boolean  @default(false)
+  total_deliveries Int      @default(0)
+  created_at       DateTime @default(now())
+  updated_at       DateTime @default(now()) @updatedAt
+
+  @@index([is_available])
+  @@map("courier_profiles")
+}
+
+// Satu pengiriman dibuat saat seller menandai pesanan siap dikirim.
+model Shipment {
+  id                   String    @id @default(uuid()) @db.Char(36)
+  order_id             String    @unique @db.Char(36)
+  order_number         String?   @db.VarChar(60)
+  seller_id            String?   @db.Char(36)
+  buyer_id             String    @db.Char(36)
+  courier_id           String?   @db.Char(36)
+  courier_name         String?   @db.VarChar(255)
+  courier_service      String?   @db.VarChar(120)
+  tracking_number      String?   @db.VarChar(120)
+  status               String    @default("ready_to_ship") @db.VarChar(30)
+  recipient_name       String?   @db.VarChar(255)
+  recipient_phone      String?   @db.VarChar(32)
+  destination_address  String?   @db.Text
+  destination_city     String?   @db.VarChar(120)
+  destination_province String?   @db.VarChar(120)
+  destination_postal   String?   @db.VarChar(20)
+  package_notes        String?   @db.Text
+  weight_kg            Float     @default(0)
+  shipping_fee         Int       @default(0)
+  proof_url            String?   @db.Text
+  proof_note           String?   @db.Text
+  recipient_note       String?   @db.Text
+  failed_reason        String?   @db.Text
+  claimed_at           DateTime?
+  picked_up_at         DateTime?
+  on_delivery_at       DateTime?
+  delivered_at         DateTime?
+  failed_at            DateTime?
+  created_at           DateTime  @default(now())
+  updated_at           DateTime  @default(now()) @updatedAt
+
+  @@index([courier_id])
+  @@index([status])
+  @@index([seller_id])
+  @@index([buyer_id])
+  @@map("shipments")
+}
+
+model ShipmentEvent {
+  id          String   @id @default(uuid()) @db.Char(36)
+  shipment_id String   @db.Char(36)
+  order_id    String   @db.Char(36)
+  actor_id    String?  @db.Char(36)
+  actor_role  String?  @db.VarChar(20)
+  status      String   @db.VarChar(30)
+  code        String   @db.VarChar(60)
+  note        String?  @db.Text
+  location    String?  @db.VarChar(255)
+  meta        Json?
+  created_at  DateTime @default(now())
+
+  @@index([shipment_id])
+  @@index([order_id])
+  @@index([created_at])
+  @@map("shipment_events")
 }
 
 model PlatformLedger {
@@ -253,12 +348,12 @@ model PlatformPayout {
 }
 
 model Review {
-  id            String   @id @default(uuid()) @db.Char(36)
-  product_id    String?  @db.Char(36)
+  id              String   @id @default(uuid()) @db.Char(36)
+  product_id      String?  @db.Char(36)
   product_name  String   @db.VarChar(255)
-  order_id      String?  @db.Char(36)
-  order_item_id String?  @db.Char(36) @unique
-  buyer_id      String?  @db.Char(36)
+  order_id        String?  @db.Char(36)
+  order_item_id   String?  @unique @db.Char(36)
+  buyer_id        String?  @db.Char(36)
   reviewer_name String   @db.VarChar(255)
   rating        Int      @default(5)
   comment       String?  @db.Text
@@ -305,9 +400,9 @@ model BankAccount {
 }
 
 model Conversation {
-  id                  String   @id @default(uuid()) @db.Char(36)
-  buyer_id            String   @db.Char(36)
-  seller_id           String   @db.Char(36)
+  id                    String   @id @default(uuid()) @db.Char(36)
+  buyer_id              String   @db.Char(36)
+  seller_id             String   @db.Char(36)
   buyer_last_read_at  DateTime @default(now())
   seller_last_read_at DateTime @default(now())
   created_at          DateTime @default(now())

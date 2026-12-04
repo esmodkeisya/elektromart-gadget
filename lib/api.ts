@@ -15,7 +15,8 @@ async function fetchApi<T>(path: string, options: RequestInit, retries: number):
   const { data } = await localAuth.auth.getSession();
   const token = data.session?.access_token;
   const headers = new Headers(options.headers);
-  if (!headers.has("Content-Type") && options.body) headers.set("Content-Type", "application/json");
+  const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (!isFormData && !headers.has("Content-Type") && options.body) headers.set("Content-Type", "application/json");
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
   for (let attempt = 0; attempt <= retries; attempt++) {
@@ -76,7 +77,7 @@ export type ShippingAddress = {
 
 export type UserProfile = {
   id: string;
-  role: "buyer" | "seller" | "admin";
+  role: "buyer" | "seller" | "admin" | "courier";
   full_name: string | null;
   phone: string | null;
   email?: string | null;
@@ -91,6 +92,12 @@ export type UserProfile = {
   seller_status: string | null;
   created_at?: string;
   product_count?: number;
+  vehicle_type?: string | null;
+  vehicle_brand?: string | null;
+  plate_number?: string | null;
+  service_area?: string | null;
+  is_available?: boolean;
+  total_deliveries?: number;
 };
 
 export type CategoryRecord = {
@@ -125,10 +132,17 @@ export type ProductRecord = {
   rating?: number;
   review_count?: number;
   store_rating?: number;
+  store_name?: string | null;
+  store_address?: string | null;
   is_flash_sale?: boolean;
   flash_sale_quota?: number;
   flash_sale_sold?: number;
   flash_sale_remaining?: number;
+  flash_sale_price?: number | null;
+  flash_sale_limit_per_buyer?: number | null;
+  flash_sale_starts_at?: string | null;
+  flash_sale_ends_at?: string | null;
+  flash_sale_enabled?: boolean;
 };
 
 export type ReviewMedia = {
@@ -227,6 +241,14 @@ export type OrderRecord = {
   payment_status: string;
   midtrans_order_id: string | null;
   midtrans_redirect_url: string | null;
+  seller_payment_amount?: number;
+  admin_payment_amount?: number;
+  seller_payment_status?: string;
+  admin_payment_status?: string;
+  seller_midtrans_order_id?: string | null;
+  seller_midtrans_redirect_url?: string | null;
+  admin_midtrans_order_id?: string | null;
+  admin_midtrans_redirect_url?: string | null;
   paid_at: string | null;
   processed_at: string | null;
   shipped_at: string | null;
@@ -242,6 +264,69 @@ export type OrderRecord = {
     phone?: string | null;
     avatar_url?: string | null;
   } | null;
+};
+
+export type CourierShipmentItem = {
+  product_name: string;
+  product_image?: string | null;
+  qty: number;
+};
+
+export type CourierShipment = {
+  id: string;
+  order_id: string;
+  order_number: string | null;
+  status: string;
+  status_label?: string;
+  courier_service: string | null;
+  tracking_number: string | null;
+  recipient_name: string | null;
+  recipient_phone: string | null;
+  destination_address: string | null;
+  destination_city: string | null;
+  destination_province: string | null;
+  destination_postal: string | null;
+  package_notes: string | null;
+  weight_kg: number;
+  shipping_fee: number;
+  buyer_name?: string | null;
+  items?: CourierShipmentItem[];
+  proof_url: string | null;
+  proof_note: string | null;
+  recipient_note: string | null;
+  failed_reason: string | null;
+  claimed_at: string | null;
+  picked_up_at: string | null;
+  on_delivery_at: string | null;
+  delivered_at: string | null;
+  failed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ShipmentEventRecord = {
+  id: string;
+  shipment_id: string;
+  order_id: string;
+  actor_id: string | null;
+  actor_role: string | null;
+  status: string;
+  code: string;
+  note: string | null;
+  location: string | null;
+  meta: Record<string, unknown> | null;
+  created_at: string;
+};
+
+export type CourierProfileRecord = {
+  id: string;
+  user_id: string;
+  vehicle_type: string | null;
+  vehicle_brand: string | null;
+  plate_number: string | null;
+  service_area: string | null;
+  is_available: boolean;
+  total_deliveries: number;
 };
 
 export const PROVINCES = [

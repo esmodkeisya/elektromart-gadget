@@ -1,29 +1,42 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { localAuth } from "@/lib/localAuth";
+import { api } from "@/lib/api";
+import { PROFILE_UPDATED_EVENT, type ProfileUpdateData } from "@/lib/localAuth";
 
 export default function SellerAvatar({ className = "h-9 w-9" }: { className?: string }) {
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
-    void localAuth.auth.getUser().then(async ({ data }) => {
-      if (!data.user) return;
-      const { data: profile } = await localAuth
-        .from("profiles")
-        .select("avatar_url")
-        .eq("id", data.user.id)
-        .maybeSingle();
-      if (mounted) setAvatarUrl(profile?.avatar_url ?? null);
-    });
+    const loadAvatar = () => {
+      void api<{ profile: { avatar_url?: string | null } }>("/api/profile")
+        .then(({ profile }) => {
+          if (mounted) setAvatarUrl(profile.avatar_url ?? null);
+        })
+        .catch(() => {
+          if (mounted) setAvatarUrl(null);
+        });
+    };
+    const handleProfileUpdated = (event: Event) => {
+      const profile = (event as CustomEvent<ProfileUpdateData>).detail;
+      if (profile && Object.hasOwn(profile, "avatar_url")) {
+        setAvatarUrl(profile.avatar_url ?? null);
+      } else {
+        loadAvatar();
+      }
+    };
+
+    loadAvatar();
+    window.addEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
     return () => {
       mounted = false;
+      window.removeEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
     };
   }, []);
 
   if (avatarUrl) {
-    return <img src={avatarUrl} alt="Profil seller" className={`rounded-full object-cover ${className}`} />;
+    return <img src={avatarUrl} alt="Profil seller" onError={() => setAvatarUrl(null)} className={`rounded-full object-cover ${className}`} />;
   }
 
   return (

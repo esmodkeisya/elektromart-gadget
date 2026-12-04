@@ -11,6 +11,7 @@ import {
   Package,
   ShoppingCart,
   Wallet,
+  Flame,
   Flag,
   MessageCircle,
   Menu,
@@ -27,15 +28,18 @@ const inter = Inter({ subsets: ["latin"] });
 const navigation = [
   { href: "/seller/dashboard", labelKey: "home", icon: LayoutGrid },
   { href: "/seller/produk", labelKey: "products", icon: Package },
+  { href: "/seller/flash-sale", labelKey: "seller.flashSaleManagement", icon: Flame },
   { href: "/seller/pesanan", labelKey: "admin.orders", icon: ShoppingCart },
   { href: "/seller/chat", labelKey: "chat.messages", icon: MessageCircle },
   { href: "/seller/laporan", labelKey: "report.notifications", icon: Flag },
   { href: "/seller/finance", labelKey: "seller.finance", icon: Wallet },
+  { href: "/seller/profile", labelKey: "profile", icon: UserCircle },
 ];
 
 const drawerNavigation = [
   { href: "/seller/dashboard", labelKey: "seller.dashboardHome", icon: LayoutGrid },
   { href: "/seller/produk", labelKey: "products", icon: Package },
+  { href: "/seller/flash-sale", labelKey: "seller.flashSaleManagement", icon: Flame },
   { href: "/seller/pesanan", labelKey: "admin.orders", icon: ShoppingCart },
   { href: "/seller/chat", labelKey: "chat.messages", icon: MessageCircle },
   { href: "/seller/laporan", labelKey: "report.notifications", icon: Flag },
@@ -54,22 +58,6 @@ export default function SellerShell({ children }: { children: ReactNode }) {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLDivElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
-
-  const pageTitle = pathname === "/seller/dashboard" || pathname === "/seller"
-    ? t("seller.dashboardHome")
-    : pathname.startsWith("/seller/produk")
-      ? t("products")
-      : pathname.startsWith("/seller/pesanan")
-        ? t("admin.orders")
-        : pathname.startsWith("/seller/chat")
-          ? t("chat.messages")
-          : pathname.startsWith("/seller/laporan")
-            ? t("report.notifications")
-            : pathname.startsWith("/seller/finance")
-              ? t("seller.finance")
-              : pathname.startsWith("/seller/profile")
-                ? t("profile")
-                : t("seller.sellerCentral");
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -229,7 +217,6 @@ export default function SellerShell({ children }: { children: ReactNode }) {
 
       <main className="min-w-0 flex-1 lg:overflow-y-auto">
         <TopBar
-          title={pageTitle}
           drawerOpen={drawerOpen}
           onMenuClick={() => setDrawerOpen((open) => !open)}
           menuButtonRef={menuButtonRef}

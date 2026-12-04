@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Inter } from "next/font/google";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { LayoutGrid, Layers, Store, Users, Wallet, Settings, Home } from "lucide-react";
+import { LayoutGrid, Layers, Store, Users, Wallet, Settings, Home, Truck, ClipboardList } from "lucide-react";
 import { useLanguage } from "@/lib/i18n";
 
 const inter = Inter({ subsets: ["latin"] });
@@ -29,6 +29,8 @@ export default function AdminShell({ children }: { children: ReactNode }) {
     { href: "/admin/kategori", label: t("admin.manageCategories"), icon: Layers },
     { href: "/admin/seller", label: t("admin.manageSellers"), icon: Store },
     { href: "/admin/buyer", label: t("admin.manageBuyers"), icon: Users },
+    { href: "/admin/couriers", label: "Kelola Kurir", icon: Truck },
+    { href: "/admin/orders", label: "Daftar Pesanan", icon: ClipboardList },
     { href: "/admin/keuangan", label: t("admin.financeBalance"), icon: Wallet },
     { href: "/admin/pengaturan", label: t("admin.platformSettings"), icon: Settings },
   ];

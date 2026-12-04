@@ -7,26 +7,12 @@ import { Product, formatRupiah } from "@/lib/data";
 import { useLanguage } from "@/lib/i18n";
 import { applyLiveProduct, useLiveProducts } from "@/hooks/useLiveProducts";
 
-function hashString(value: string): number {
-  let hash = 0;
-  for (let i = 0; i < value.length; i++) {
-    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
-  }
-  return hash;
-}
-
 export function FlashSaleCard({ product }: { product: Product }) {
   const { t } = useLanguage();
   const live = useLiveProducts();
   const item = applyLiveProduct(product, live);
-  const discount =
-    item.discountPercent && item.discountPercent > 0
-      ? item.discountPercent
-      : 20 + (hashString(item.id) % 51);
-  const originalPrice =
-    item.originalPrice && item.originalPrice > item.price
-      ? item.originalPrice
-      : Math.round(item.price / (1 - discount / 100));
+  const discount = item.discountPercent || 0;
+  const originalPrice = item.originalPrice || item.price;
   const progress = item.soldOf
     ? Math.round(((item.sold ?? 0) / item.soldOf) * 100)
     : 0;

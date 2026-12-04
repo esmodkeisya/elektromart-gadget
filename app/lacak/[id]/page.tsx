@@ -22,10 +22,30 @@ import { api, type OrderRecord, type OrderTrackingEvent } from "@/lib/api";
 import { formatRupiah } from "@/lib/data";
 import { useLanguage } from "@/lib/i18n";
 
+type TrackingShipment = {
+  id: string;
+  status: string;
+  status_label?: string;
+  courier_name: string | null;
+  courier_service: string | null;
+  tracking_number: string | null;
+  proof_url: string | null;
+  recipient_note: string | null;
+  failed_reason: string | null;
+  picked_up_at: string | null;
+  delivered_at: string | null;
+};
+
 const STATUS_STYLES: Record<string, { labelKey: string; cls: string }> = {
   waiting_payment: { labelKey: "profile.orderWaitingPayment", cls: "bg-[#FDECEC] text-[#E11D48]" },
   paid: { labelKey: "profile.orderPreparing", cls: "bg-[#E8F0FE] text-[#2563EB]" },
+  processing: { labelKey: "profile.orderPreparing", cls: "bg-[#E8F0FE] text-[#2563EB]" },
+  ready_to_ship: { labelKey: "seller.readyToShip", cls: "bg-[#EEF2FF] text-[#4F46E5]" },
   shipped: { labelKey: "profile.orderShipped", cls: "bg-[#FFF4E5] text-[#D97706]" },
+  picked_up: { labelKey: "shipment.pickedUp", cls: "bg-[#FFF4E5] text-[#D97706]" },
+  on_delivery: { labelKey: "shipment.onDelivery", cls: "bg-[#FFF4E5] text-[#D97706]" },
+  delivered: { labelKey: "shipment.delivered", cls: "bg-[#E9F8EF] text-[#16A34A]" },
+  delivery_failed: { labelKey: "shipment.failed", cls: "bg-[#FDECEC] text-[#E11D48]" },
   completed: { labelKey: "profile.orderCompleted", cls: "bg-[#E9F8EF] text-[#16A34A]" },
   cancelled: { labelKey: "profile.orderCancelled", cls: "bg-[#EEF1F6] text-slate-500" },
 };
@@ -33,16 +53,36 @@ const STATUS_STYLES: Record<string, { labelKey: string; cls: string }> = {
 const STEP_META = [
   { code: "waiting_payment", icon: ReceiptText, labelKey: "track.stepCreated" },
   { code: "paid", icon: Clock, labelKey: "track.stepPaid" },
-  { code: "shipped", icon: Truck, labelKey: "track.stepShipped" },
+  { code: "ready_to_ship", icon: Package, labelKey: "track.stepReady" },
+  { code: "picked_up", icon: Truck, labelKey: "track.stepPickedUp" },
+  { code: "on_delivery", icon: Truck, labelKey: "track.stepOnDelivery" },
+  { code: "delivered", icon: CheckCircle2, labelKey: "track.stepDelivered" },
   { code: "completed", icon: Home, labelKey: "track.stepCompleted" },
 ];
+
+const STATUS_STEP_INDEX: Record<string, number> = {
+  waiting_payment: 0,
+  paid: 1,
+  processing: 1,
+  ready_to_ship: 2,
+  shipped: 3,
+  picked_up: 3,
+  on_delivery: 4,
+  delivered: 5,
+  completed: 6,
+};
 
 const EVENT_LABEL: Record<string, string> = {
   order_created: "track.eventCreated",
   payment_confirmed: "track.eventPaid",
   processing: "track.eventProcessing",
+  ready_to_ship: "track.eventReady",
   shipped: "track.eventShipped",
+  picked_up: "track.eventPickedUp",
   in_transit: "track.eventInTransit",
+  on_delivery: "track.eventOnDelivery",
+  delivered: "track.eventDelivered",
+  delivery_failed: "track.eventFailed",
   completed: "track.eventCompleted",
   cancelled: "track.eventCancelled",
 };
@@ -67,6 +107,7 @@ export default function TrackOrderPage() {
 
   const [order, setOrder] = useState<OrderRecord | null>(null);
   const [events, setEvents] = useState<OrderTrackingEvent[]>([]);
+  const [shipment, setShipment] = useState<TrackingShipment | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
@@ -75,11 +116,14 @@ export default function TrackOrderPage() {
     let alive = true;
     setLoading(true);
     setError("");
-    api<{ order: OrderRecord; events: OrderTrackingEvent[] }>(`/api/orders/${orderId}/tracking`)
+    api<{ order: OrderRecord; events: OrderTrackingEvent[]; shipment?: TrackingShipment | null }>(
+      `/api/orders/${orderId}/tracking`,
+    )
       .then((data) => {
         if (!alive) return;
         setOrder(data.order);
         setEvents(data.events || []);
+        setShipment(data.shipment || null);
       })
       .catch((err) => {
         if (alive) setError(err instanceof Error ? err.message : t("track.loadFailed"));
@@ -98,9 +142,9 @@ export default function TrackOrderPage() {
   }, [order]);
 
   const currentStep = useMemo(() => {
-    if (!order || order.status === "cancelled") return -1;
-    const index = STEP_META.findIndex((step) => step.code === order.status);
-    return index >= 0 ? index : 0;
+    if (!order) return -1;
+    if (order.status === "cancelled" || order.status === "delivery_failed") return -1;
+    return STATUS_STEP_INDEX[order.status] ?? 0;
   }, [order]);
 
   const timeline = useMemo(() => [...events].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()), [events]);
@@ -154,20 +198,20 @@ export default function TrackOrderPage() {
               </div>
 
               {/* Step progress: satu garis utuh dari langkah pertama hingga terakhir */}
-              {order.status === "cancelled" ? (
+              {order.status === "cancelled" || order.status === "delivery_failed" ? (
                 <div className="mt-6 flex items-center gap-2 rounded-xl bg-[#FDECEC] px-4 py-3 text-sm font-medium text-[#E11D48]">
                   <XCircle className="h-4 w-4" />
-                  {t("track.cancelledNotice")}
+                  {order.status === "delivery_failed" ? t("track.failedNotice") : t("track.cancelledNotice")}
                 </div>
               ) : (
                 <div className="mt-8">
                   <div className="overflow-x-auto">
-                    <div className="relative grid min-w-[420px] grid-cols-4">
-                      <span className="absolute left-[12.5%] right-[12.5%] top-4 h-0.5 bg-slate-200" />
+                    <div className="relative grid min-w-[600px] grid-cols-7">
+                      <span className="absolute left-[7.14%] right-[7.14%] top-4 h-0.5 bg-slate-200" />
                       {currentStep > 0 ? (
                         <span
-                          className="absolute left-[12.5%] top-4 h-0.5 bg-brand-blue"
-                          style={{ width: `${(currentStep / (STEP_META.length - 1)) * 75}%` }}
+                          className="absolute left-[7.14%] top-4 h-0.5 bg-brand-blue"
+                          style={{ width: `${(currentStep / (STEP_META.length - 1)) * 85.72}%` }}
                         />
                       ) : null}
                       {STEP_META.map((step, index) => {
@@ -309,11 +353,15 @@ export default function TrackOrderPage() {
                   <dl className="mt-3 space-y-2 text-xs">
                     <div className="flex justify-between gap-3">
                       <dt className="text-slate-400">{t("track.courier")}</dt>
-                      <dd className="text-right font-medium text-navy-900">{order.courier || "-"}</dd>
+                      <dd className="text-right font-medium text-navy-900">
+                        {shipment?.courier_name || order.courier || "-"}
+                      </dd>
                     </div>
                     <div className="flex justify-between gap-3">
                       <dt className="text-slate-400">{t("track.trackingNumber")}</dt>
-                      <dd className="text-right font-medium text-navy-900">{order.tracking_number || t("track.notAvailable")}</dd>
+                      <dd className="text-right font-medium text-navy-900">
+                        {shipment?.tracking_number || order.tracking_number || t("track.notAvailable")}
+                      </dd>
                     </div>
                     <div className="flex justify-between gap-3">
                       <dt className="text-slate-400">{t("track.eta")}</dt>
@@ -323,7 +371,49 @@ export default function TrackOrderPage() {
                       <dt className="text-slate-400">{t("track.zone")}</dt>
                       <dd className="text-right font-medium text-navy-900">{order.shipping_region || "-"}</dd>
                     </div>
+                    {shipment?.status_label ? (
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-slate-400">Status Kirim</dt>
+                        <dd className="text-right font-medium text-navy-900">{shipment.status_label}</dd>
+                      </div>
+                    ) : null}
+                    {shipment?.picked_up_at ? (
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-slate-400">Diambil Kurir</dt>
+                        <dd className="text-right font-medium text-navy-900">{formatDateTime(shipment.picked_up_at)}</dd>
+                      </div>
+                    ) : null}
+                    {shipment?.delivered_at ? (
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-slate-400">Terkirim</dt>
+                        <dd className="text-right font-medium text-navy-900">{formatDateTime(shipment.delivered_at)}</dd>
+                      </div>
+                    ) : null}
                   </dl>
+
+                  {shipment?.failed_reason ? (
+                    <p className="mt-3 rounded-lg bg-[#FDECEC] px-3 py-2 text-xs text-[#B42318]">
+                      Alasan gagal: {shipment.failed_reason}
+                    </p>
+                  ) : null}
+                  {shipment?.recipient_note ? (
+                    <p className="mt-3 rounded-lg bg-[#F7F9FC] px-3 py-2 text-xs text-slate-600">
+                      Catatan penerimaan: {shipment.recipient_note}
+                    </p>
+                  ) : null}
+                  {shipment?.proof_url ? (
+                    <a
+                      href={shipment.proof_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-3 block overflow-hidden rounded-lg border border-slate-100"
+                    >
+                      <img src={shipment.proof_url} alt="Bukti pengiriman" className="h-36 w-full object-cover" />
+                      <span className="block px-3 py-2 text-[11px] font-semibold text-brand-blue">
+                        Lihat foto bukti pengiriman
+                      </span>
+                    </a>
+                  ) : null}
                 </div>
 
                 <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-card">

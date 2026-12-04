@@ -1,5 +1,6 @@
 const path = require("path");
 const fs = require("fs");
+const { randomUUID, timingSafeEqual } = require("crypto");
 const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcryptjs");
@@ -114,12 +115,39 @@ function mapProduct(row) {
     height_cm: Number(row.height_cm || 10),
     is_flash_sale: Boolean(row.is_flash_sale),
     flash_sale_quota: Number(row.flash_sale_quota || 0),
+    flash_sale_price: row.flash_sale_price == null ? null : Number(row.flash_sale_price),
+    flash_sale_limit_per_buyer: row.flash_sale_limit_per_buyer == null ? null : Number(row.flash_sale_limit_per_buyer),
+    flash_sale_starts_at: row.flash_sale_starts_at || null,
+    flash_sale_ends_at: row.flash_sale_ends_at || null,
+    flash_sale_enabled: Boolean(row.flash_sale_enabled),
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
 }
 
 const FLASH_SALE_REVENUE_STATUSES = ["paid", "shipped", "completed"];
+
+function isFlashSaleActive(product, now = new Date()) {
+  if (
+    !product.is_flash_sale ||
+    !product.flash_sale_enabled ||
+    Number(product.flash_sale_price || 0) <= 0 ||
+    Number(product.flash_sale_price || 0) >= Number(product.price || 0) ||
+    Number(product.flash_sale_quota || 0) <= 0 ||
+    Number(product.flash_sale_limit_per_buyer || 0) <= 0
+  ) return false;
+  if (product.flash_sale_starts_at && new Date(product.flash_sale_starts_at) > now) return false;
+  if (product.flash_sale_ends_at && new Date(product.flash_sale_ends_at) <= now) return false;
+  return true;
+}
+
+function isFlashSaleVisible(product, now = new Date()) {
+  if (!product.is_flash_sale || !product.flash_sale_enabled || Number(product.flash_sale_quota || 0) <= 0) {
+    return false;
+  }
+  if (product.flash_sale_price == null) return true;
+  return isFlashSaleActive(product, now);
+}
 
 function normalizeProductName(value) {
   return String(value || "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -131,10 +159,10 @@ function normalizeProductName(value) {
  * dibatalkan atau menunggu pembayaran tidak ikut terhitung.
  */
 async function getFlashSaleSnapshot() {
-  const products = await prisma.product.findMany({
-    where: { is_flash_sale: true, status: "active" },
+  const products = (await prisma.product.findMany({
+    where: { is_flash_sale: true, flash_sale_enabled: true, status: "active" },
     orderBy: { name: "asc" },
-  });
+  })).filter((product) => isFlashSaleVisible(product));
   const quota = products.reduce((sum, product) => sum + Math.max(0, Number(product.flash_sale_quota || 0)), 0);
   const empty = {
     products: products.map((product) => ({
@@ -154,18 +182,19 @@ async function getFlashSaleSnapshot() {
     }),
     prisma.order.findMany({
       where: { status: { in: FLASH_SALE_REVENUE_STATUSES } },
-      select: { id: true },
+      select: { id: true, created_at: true },
     }),
   ]);
   if (!items.length || !orders.length) return empty;
 
-  const paidOrderIds = new Set(orders.map((order) => order.id));
+  const paidOrders = new Map(orders.map((order) => [order.id, order]));
   const byId = new Map(products.map((product) => [product.id, product]));
   const byName = new Map(products.map((product) => [normalizeProductName(product.name), product]));
   const soldByProduct = new Map();
 
   items.forEach((item) => {
-    if (!paidOrderIds.has(item.order_id)) return;
+    const order = paidOrders.get(item.order_id);
+    if (!order) return;
     const itemName = normalizeProductName(item.product_name);
     let product = item.product_id ? byId.get(item.product_id) : null;
     if (!product && itemName) {
@@ -178,6 +207,8 @@ async function getFlashSaleSnapshot() {
       }
     }
     if (!product) return;
+    if (product.flash_sale_starts_at && order.created_at < product.flash_sale_starts_at) return;
+    if (product.flash_sale_ends_at && order.created_at > product.flash_sale_ends_at) return;
     const qty = Number(item.qty || 0);
     if (qty > 0) soldByProduct.set(product.id, (soldByProduct.get(product.id) || 0) + qty);
   });
@@ -234,6 +265,14 @@ function mapOrder(row, items = []) {
     payment_status: row.payment_status || "pending",
     midtrans_order_id: row.midtrans_order_id || null,
     midtrans_redirect_url: row.midtrans_redirect_url || null,
+    seller_payment_amount: Number(row.seller_payment_amount || 0),
+    admin_payment_amount: Number(row.admin_payment_amount || 0),
+    seller_payment_status: row.seller_payment_status || "pending",
+    admin_payment_status: row.admin_payment_status || "pending",
+    seller_midtrans_order_id: row.seller_midtrans_order_id || null,
+    seller_midtrans_redirect_url: row.seller_midtrans_redirect_url || null,
+    admin_midtrans_order_id: row.admin_midtrans_order_id || null,
+    admin_midtrans_redirect_url: row.admin_midtrans_redirect_url || null,
     paid_at: row.paid_at,
     processed_at: row.processed_at,
     shipped_at: row.shipped_at,
@@ -479,6 +518,32 @@ async function ensureOrderTracking(order) {
     });
   }
 
+  if (
+    ["ready_to_ship", "picked_up", "on_delivery", "delivered", "delivery_failed"].includes(order.status)
+  ) {
+    const statusMeta = {
+      courier: order.courier || null,
+      tracking_number: order.tracking_number || null,
+      reason: order.cancel_reason || null,
+    };
+    for (const status of ["ready_to_ship", "picked_up", "on_delivery", "delivered", "delivery_failed"]) {
+      if (status === order.status) {
+        await addTrackingEvent(order.id, status, status, {
+          createdAt: order.updated_at || created,
+          meta: statusMeta,
+        });
+        break;
+      }
+      const rank = ["ready_to_ship", "picked_up", "on_delivery", "delivered"];
+      if (rank.indexOf(status) !== -1 && rank.indexOf(status) < rank.indexOf(order.status)) {
+        await addTrackingEvent(order.id, status, status, {
+          createdAt: order.updated_at || created,
+          meta: statusMeta,
+        });
+      }
+    }
+  }
+
   if (order.completed_at || order.status === "completed") {
     await addTrackingEvent(order.id, "completed", "completed", {
       createdAt: order.completed_at || order.updated_at || created,
@@ -494,76 +559,136 @@ async function ensureOrderTracking(order) {
   }
 }
 
+// Membuat (atau menyegarkan) catatan pengiriman saat seller menandai pesanan
+// siap dikirim. Shipment ini yang nantinya diambil oleh akun kurir.
+async function ensureShipmentForOrder(order, providedItems = null) {
+  if (!order?.id) return null;
+  const items = providedItems || (await prisma.orderItem.findMany({ where: { order_id: order.id } }));
+  const addr = order.shipping_address && typeof order.shipping_address === "object" ? order.shipping_address : {};
+  const sellerId = items.find((item) => item.seller_id)?.seller_id || null;
+  const existing = await prisma.shipment.findUnique({ where: { order_id: order.id } });
+
+  const snapshot = {
+    order_number: order.order_number,
+    seller_id: sellerId,
+    buyer_id: order.buyer_id,
+    courier_service: order.courier || null,
+    tracking_number: order.tracking_number || null,
+    recipient_name: addr.recipient || null,
+    recipient_phone: addr.phone || null,
+    destination_address: addr.address || null,
+    destination_city: addr.city || null,
+    destination_province: addr.province || null,
+    destination_postal: addr.postal || null,
+    weight_kg: Number(order.shipping_breakdown?.weight_kg || order.shipping_breakdown?.weightKg || 0) || 0,
+    shipping_fee: Number(order.shipping_fee || 0),
+  };
+
+  if (existing) {
+    return prisma.shipment.update({ where: { id: existing.id }, data: snapshot });
+  }
+
+  const shipment = await prisma.shipment.create({
+    data: { order_id: order.id, status: "ready_to_ship", ...snapshot },
+  });
+  await prisma.shipmentEvent.create({
+    data: {
+      shipment_id: shipment.id,
+      order_id: order.id,
+      actor_role: "seller",
+      status: "ready_to_ship",
+      code: "ready_to_ship",
+      note: "Pesanan siap dikirim dan menunggu kurir.",
+      meta: { courier_service: order.courier || null },
+    },
+  });
+  await addTrackingEvent(order.id, "ready_to_ship", "ready_to_ship", {
+    meta: { courier: order.courier || null, tracking_number: order.tracking_number || null },
+  });
+  return shipment;
+}
+
 async function syncPlatformLedger(order, status) {
   if (!order?.id) return;
-  const amount = feeOf(order);
-  if (amount <= 0) return;
+  await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id} FOR UPDATE`;
+    const currentOrder = await tx.order.findUnique({ where: { id: order.id } });
+    if (!currentOrder) return;
+    const ledgerStatus = paymentPolicy.isReversedPaymentStatus(currentOrder.payment_status)
+      ? "reversed"
+      : currentOrder.status === "cancelled"
+        ? "cancelled"
+        : status;
+    const amount = feeOf(currentOrder);
+    if (amount <= 0) return;
 
-  let sellerId = order.seller_id || null;
-  if (!sellerId) {
-    const firstItem = await prisma.orderItem.findFirst({
-      where: { order_id: order.id, seller_id: { not: null } },
-      select: { seller_id: true },
+    let sellerId = currentOrder.seller_id || null;
+    if (!sellerId) {
+      const firstItem = await tx.orderItem.findFirst({
+        where: { order_id: currentOrder.id, seller_id: { not: null } },
+        select: { seller_id: true },
+      });
+      sellerId = firstItem?.seller_id || null;
+    }
+
+    const existing = await tx.platformLedger.findFirst({
+      where: { order_id: currentOrder.id, type: "seller_fee" },
     });
-    sellerId = firstItem?.seller_id || null;
-  }
 
-  const existing = await prisma.platformLedger.findFirst({
-    where: { order_id: order.id, type: "seller_fee" },
-  });
+    if (["cancelled", "reversed"].includes(ledgerStatus)) {
+      if (!existing || !["held", "settled"].includes(existing.status)) return;
+      const reversal = await tx.platformLedger.findFirst({
+        where: { order_id: currentOrder.id, type: "seller_fee_reversal" },
+      });
+      if (!reversal) {
+        await tx.platformLedger.create({
+          data: {
+            order_id: currentOrder.id,
+            order_number: currentOrder.order_number,
+            seller_id: sellerId,
+            buyer_id: currentOrder.buyer_id || null,
+            type: "seller_fee_reversal",
+            amount: -amount,
+            status: "settled",
+            description:
+              ledgerStatus === "cancelled"
+                ? `Pembalikan fee seller untuk pesanan batal ${currentOrder.order_number}`
+                : `Pembalikan fee seller karena refund/chargeback ${currentOrder.order_number}`,
+          },
+        });
+      }
+      await tx.platformLedger.update({
+        where: { id: existing.id },
+        data: { status: "reversed", updated_at: new Date() },
+      });
+      return;
+    }
 
-  // Pesanan batal tidak menghasilkan fee. Jika fee pernah ditahan/settled,
-  // buat entri pembalik (kredit) dan tandai entri asal sebagai dibalik.
-  if (status === "cancelled") {
-    if (!existing || !["held", "settled"].includes(existing.status)) return;
-    const reversal = await prisma.platformLedger.findFirst({
-      where: { order_id: order.id, type: "seller_fee_reversal" },
-    });
-    if (!reversal) {
-      await prisma.platformLedger.create({
+    if (existing?.status === "reversed") return;
+
+    if (!existing) {
+      await tx.platformLedger.create({
         data: {
-          order_id: order.id,
-          order_number: order.order_number,
+          order_id: currentOrder.id,
+          order_number: currentOrder.order_number,
           seller_id: sellerId,
-          buyer_id: order.buyer_id || null,
-          type: "seller_fee_reversal",
-          amount: -amount,
-          status: "settled",
-          description: `Pembalikan fee seller untuk pesanan batal ${order.order_number}`,
+          buyer_id: currentOrder.buyer_id || null,
+          type: "seller_fee",
+          amount,
+          status: ledgerStatus,
+          description: `Biaya admin seller untuk pesanan ${currentOrder.order_number}`,
         },
       });
+      return;
     }
-    await prisma.platformLedger.update({
-      where: { id: existing.id },
-      data: { status: "reversed", updated_at: new Date() },
-    });
-    return;
-  }
 
-  if (existing?.status === "reversed") return;
-
-  if (!existing) {
-    await prisma.platformLedger.create({
-      data: {
-        order_id: order.id,
-        order_number: order.order_number,
-        seller_id: sellerId,
-        buyer_id: order.buyer_id || null,
-        type: "seller_fee",
-        amount,
-        status,
-        description: `Biaya admin seller untuk pesanan ${order.order_number}`,
-      },
-    });
-    return;
-  }
-
-  if (existing.status !== status) {
-    await prisma.platformLedger.update({
-      where: { id: existing.id },
-      data: { status, updated_at: new Date() },
-    });
-  }
+    if (existing.status !== ledgerStatus) {
+      await tx.platformLedger.update({
+        where: { id: existing.id },
+        data: { status: ledgerStatus, updated_at: new Date() },
+      });
+    }
+  });
 }
 
 async function decrementStockForOrder(order) {
@@ -676,7 +801,9 @@ async function markOrderPaid(order, options = {}) {
 
   const paidOrder = await decrementStockForOrder(updated);
   await ensureOrderTracking(paidOrder);
-  await syncPlatformLedger(paidOrder, "held");
+  // Sesuai kebijakan: saat pembayaran dikonfirmasi, dana bersih masuk ke seller
+  // dan biaya admin langsung tercatat sebagai pendapatan platform.
+  await syncPlatformLedger(paidOrder, "settled");
   return paidOrder;
 }
 
@@ -704,7 +831,7 @@ function buildProfileData(body, { partial, allowRole = false } = {}) {
     if (body[key] === undefined) continue;
     if (key === "role") {
       // Role hanya bisa diubah admin lewat endpoint /api/users.
-      if (allowRole && ["buyer", "seller", "admin"].includes(body.role)) data.role = body.role;
+      if (allowRole && ["buyer", "seller", "admin", "courier"].includes(body.role)) data.role = body.role;
       continue;
     }
     if (key === "operating_hours") {
@@ -794,7 +921,7 @@ async function backfillOrderItemSellers() {
 
 const uploadRoot = path.resolve(__dirname, "../uploads");
 fs.mkdirSync(uploadRoot, { recursive: true });
-const ALLOWED_BUCKETS = ["avatars", "products", "chat-files", "reviews"];
+const ALLOWED_BUCKETS = ["avatars", "products", "chat-files", "reviews", "delivery-proof"];
 
 const ALLOWED_UPLOAD_MIME = new Set([
   "image/jpeg",
@@ -872,12 +999,14 @@ app.post("/api/auth/register", async (req, res) => {
   }
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) return res.status(400).json({ error: "Email sudah terdaftar." });
-  // Registrasi publik hanya boleh membuat buyer/seller. Role admin tidak boleh
-  // ditentukan oleh klien; admin dibuat/ diubah melalui endpoint /api/users.
-  const role = meta.role === "seller" ? "seller" : "buyer";
+  // Registrasi publik tidak boleh membuat admin. Seller langsung aktif,
+  // sedangkan calon kurir harus menunggu aktivasi admin.
+  const role = meta.role === "seller" ? "seller" : meta.role === "courier" ? "courier" : "buyer";
+  const accountStatus = role === "courier" ? "pending" : "active";
   const password_hash = await bcrypt.hash(password, 10);
   const user = await prisma.user.create({
     data: {
+      id: randomUUID(),
       email,
       phone: meta.phone || null,
       password_hash,
@@ -893,28 +1022,60 @@ app.post("/api/auth/register", async (req, res) => {
       phone: meta.phone || null,
       store_address: meta.store_address || null,
       job_title: meta.job_title || null,
+      account_status: accountStatus,
     },
   });
+  if (role === "courier") {
+    await prisma.courierProfile.create({
+      data: {
+        user_id: user.id,
+        vehicle_type: meta.vehicle_type || null,
+        vehicle_brand: meta.vehicle_brand || null,
+        plate_number: meta.plate_number || null,
+        service_area: meta.service_area || meta.store_address || null,
+      },
+    });
+    return res.status(201).json({
+      pending: true,
+      user: publicUser(user),
+      message: "Pendaftaran kurir berhasil. Akun menunggu aktivasi admin.",
+    });
+  }
   const token = signToken(user.id);
   res.status(201).json({ user: publicUser(user), session: { access_token: token, user: publicUser(user) } });
 });
 
 app.post("/api/auth/login", async (req, res) => {
-  const body = req.body || {};
-  const identifier = String(body.email || body.phone || "").trim();
-  const password = String(body.password || "");
-  if (!identifier || !password) {
-    return res.status(400).json({ error: "Email/telepon dan password wajib diisi." });
+  try {
+    const body = req.body || {};
+    const identifier = String(body.email || body.phone || "").trim();
+    const password = String(body.password || "");
+    if (!identifier || !password) {
+      return res.status(400).json({ error: "Email/telepon dan password wajib diisi." });
+    }
+    const user = await prisma.user.findFirst({
+      where: { OR: [{ email: identifier.toLowerCase() }, { phone: identifier }] },
+    });
+    if (!user) return res.status(400).json({ error: "Email atau password salah." });
+    const ok = await bcrypt.compare(password, user.password_hash);
+    if (!ok) return res.status(400).json({ error: "Email atau password salah." });
+    const profile = await prisma.profile.findUnique({ where: { id: user.id } });
+    if (profile?.account_status && profile.account_status !== "active") {
+      const pending = profile.account_status === "pending";
+      return res.status(403).json({
+        error: pending
+          ? "Akun Anda masih menunggu aktivasi admin."
+          : "Akun Anda telah dinonaktifkan. Hubungi admin.",
+      });
+    }
+    const token = signToken(user.id);
+    res.json({ user: publicUser(user), profile, session: { access_token: token, user: publicUser(user) } });
+  } catch (err) {
+    // Jangan biarkan error database menjadi respons HTML 500 tanpa pesan,
+    // karena frontend hanya bisa menampilkan "Login gagal".
+    console.error("Login gagal:", err);
+    res.status(500).json({ error: "Login gagal karena kesalahan server. Silakan coba lagi." });
   }
-  const user = await prisma.user.findFirst({
-    where: { OR: [{ email: identifier.toLowerCase() }, { phone: identifier }] },
-  });
-  if (!user) return res.status(400).json({ error: "Email atau password salah." });
-  const ok = await bcrypt.compare(password, user.password_hash);
-  if (!ok) return res.status(400).json({ error: "Email atau password salah." });
-  const profile = await prisma.profile.findUnique({ where: { id: user.id } });
-  const token = signToken(user.id);
-  res.json({ user: publicUser(user), profile, session: { access_token: token, user: publicUser(user) } });
 });
 
 app.get("/api/auth/user", requireUser, (req, res) => {
@@ -1315,6 +1476,116 @@ app.get("/api/flash-sale", optionalUser, async (_req, res) => {
   }
 });
 
+app.get("/api/seller/flash-sale", requireUser, requireRole("seller"), async (req, res) => {
+  try {
+    const products = await prisma.product.findMany({
+      where: { seller_id: req.user.id },
+      orderBy: { created_at: "desc" },
+    });
+    const productsById = new Map(products.map((product) => [product.id, product]));
+    const productIds = products.map((product) => product.id);
+    const saleItems = productIds.length
+      ? await prisma.orderItem.findMany({
+          where: { product_id: { in: productIds } },
+          select: { product_id: true, order_id: true, qty: true },
+        })
+      : [];
+    const orderIds = [...new Set(saleItems.map((item) => item.order_id))];
+    const saleOrders = orderIds.length
+      ? await prisma.order.findMany({
+          where: { id: { in: orderIds }, status: { in: FLASH_SALE_REVENUE_STATUSES } },
+          select: { id: true, created_at: true },
+        })
+      : [];
+    const ordersById = new Map(saleOrders.map((order) => [order.id, order]));
+    const soldByProduct = new Map();
+    saleItems.forEach((item) => {
+      const product = productsById.get(item.product_id);
+      const order = ordersById.get(item.order_id);
+      if (!product || !order) return;
+      if (product.flash_sale_starts_at && order.created_at < product.flash_sale_starts_at) return;
+      if (product.flash_sale_ends_at && order.created_at > product.flash_sale_ends_at) return;
+      soldByProduct.set(item.product_id, (soldByProduct.get(item.product_id) || 0) + Number(item.qty || 0));
+    });
+    res.json({
+      products: products.map((product) => {
+        const sold = soldByProduct.get(product.id) || 0;
+        return {
+          ...mapProduct(product),
+          flash_sale_sold: sold,
+          flash_sale_remaining: Math.max(0, Number(product.flash_sale_quota || 0) - sold),
+        };
+      }),
+    });
+  } catch (err) {
+    console.error("seller flash sale products failed", err);
+    res.status(500).json({ error: "Gagal memuat produk flash sale." });
+  }
+});
+
+app.patch("/api/seller/flash-sale/:id", requireUser, requireRole("seller"), async (req, res) => {
+  try {
+    const existing = await prisma.product.findUnique({ where: { id: req.params.id } });
+    if (!existing) return res.status(404).json({ error: "Produk tidak ditemukan." });
+    if (existing.seller_id !== req.user.id) return res.status(403).json({ error: "Akses ditolak." });
+
+    const body = req.body || {};
+    if (typeof body.enabled !== "boolean") {
+      return res.status(400).json({ error: "Status flash sale harus dipilih." });
+    }
+    if (body.enabled && existing.status !== "active") {
+      return res.status(400).json({ error: "Hanya produk aktif yang dapat diikutkan flash sale." });
+    }
+
+    const hasConfiguration = [
+      body.price,
+      body.quota,
+      body.limit_per_buyer,
+      body.starts_at,
+      body.ends_at,
+    ].some((value) => value !== undefined);
+    const payload = {
+      is_flash_sale: existing.is_flash_sale || body.enabled || hasConfiguration,
+      flash_sale_enabled: body.enabled,
+      updated_at: new Date(),
+    };
+
+    if (body.enabled || hasConfiguration) {
+      const price = Number(body.price);
+      const quota = Number(body.quota);
+      const limitPerBuyer = Number(body.limit_per_buyer);
+      const startsAt = parseDate(body.starts_at);
+      const endsAt = parseDate(body.ends_at);
+      if (!Number.isInteger(price) || price <= 0 || price >= Number(existing.price)) {
+        return res.status(400).json({ error: "Harga promo harus lebih rendah dari harga produk." });
+      }
+      if (!Number.isInteger(quota) || quota <= 0 || quota > Number(existing.stock || 0)) {
+        return res.status(400).json({ error: "Stok promo harus lebih dari 0 dan tidak melebihi stok produk." });
+      }
+      if (!Number.isInteger(limitPerBuyer) || limitPerBuyer <= 0 || limitPerBuyer > quota) {
+        return res.status(400).json({ error: "Batas pembelian per pembeli harus antara 1 dan stok promo." });
+      }
+      if (!startsAt || !endsAt || endsAt <= startsAt) {
+        return res.status(400).json({ error: "Jadwal flash sale tidak valid." });
+      }
+
+      Object.assign(payload, {
+        flash_sale_price: price,
+        flash_sale_quota: quota,
+        flash_sale_limit_per_buyer: limitPerBuyer,
+        flash_sale_starts_at: startsAt,
+        flash_sale_ends_at: endsAt,
+      });
+    }
+
+    const product = await prisma.product.update({ where: { id: existing.id }, data: payload });
+    res.json({ product: mapProduct(product) });
+  } catch (err) {
+    console.error("seller flash sale update failed", err);
+    res.status(500).json({ error: "Gagal menyimpan pengaturan flash sale." });
+  }
+});
+
 app.get("/api/products", optionalUser, async (req, res) => {
   const where = {};
   if (req.profile?.role === "seller" && req.query.catalog !== "1") where.seller_id = req.user.id;
@@ -1346,21 +1617,35 @@ app.get("/api/products", optionalUser, async (req, res) => {
     [...storeRatingValues].map(([sellerId, values]) => [sellerId, summarizeRatingValues(values)])
   );
 
+  // Info toko pemilik produk, dipakai untuk label "Dikirim dari <kota>" yang
+  // harus mengikuti alamat seller, bukan alamat statis di frontend.
+  const sellerIds = [...new Set(products.map((row) => row.seller_id).filter(Boolean))];
+  const sellerProfiles = sellerIds.length
+    ? await prisma.profile.findMany({
+        where: { id: { in: sellerIds } },
+        select: { id: true, store_name: true, store_address: true, full_name: true },
+      })
+    : [];
+  const storeInfo = new Map(sellerProfiles.map((profile) => [profile.id, profile]));
+
   res.json({
     products: products.map((row) => {
       const rating = summarizeRatingValues(reviewRatingsForProduct(reviewIndex, row));
+      const store = storeInfo.get(row.seller_id);
       return {
         ...mapProduct(row),
         sold: soldByProduct.get(row.id) ?? soldByName.get(row.name) ?? 0,
         rating: rating.average,
         review_count: rating.count,
         store_rating: storeRatingSummary.get(row.seller_id)?.average || 0,
+        store_name: store?.store_name || store?.full_name || null,
+        store_address: store?.store_address || null,
       };
     }),
   });
 });
 
-app.post("/api/products", requireUser, requireRole("seller", "admin"), async (req, res) => {
+app.post("/api/products", requireUser, requireRole("seller"), async (req, res) => {
   const body = req.body || {};
   if (!body.name) return res.status(400).json({ error: "Nama produk wajib diisi." });
   const stock = Number(body.stock || 0);
@@ -1392,7 +1677,7 @@ app.post("/api/products", requireUser, requireRole("seller", "admin"), async (re
   }
 });
 
-app.patch("/api/products/:id", requireUser, requireRole("seller", "admin"), async (req, res) => {
+app.patch("/api/products/:id", requireUser, requireRole("seller"), async (req, res) => {
   const existing = await prisma.product.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ error: "Produk tidak ditemukan." });
   if (req.profile.role === "seller" && existing.seller_id !== req.user.id) {
@@ -1430,7 +1715,7 @@ app.patch("/api/products/:id", requireUser, requireRole("seller", "admin"), asyn
   }
 });
 
-app.post("/api/products/:id/stock", requireUser, requireRole("seller", "admin"), async (req, res) => {
+app.post("/api/products/:id/stock", requireUser, requireRole("seller"), async (req, res) => {
   const existing = await prisma.product.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ error: "Produk tidak ditemukan." });
   if (req.profile.role === "seller" && existing.seller_id !== req.user.id) {
@@ -1455,7 +1740,7 @@ app.post("/api/products/:id/stock", requireUser, requireRole("seller", "admin"),
   res.json({ product: mapProduct(product) });
 });
 
-app.delete("/api/products/:id", requireUser, requireRole("seller", "admin"), async (req, res) => {
+app.delete("/api/products/:id", requireUser, requireRole("seller"), async (req, res) => {
   const existing = await prisma.product.findUnique({ where: { id: req.params.id } });
   if (!existing) return res.status(404).json({ error: "Produk tidak ditemukan." });
   if (req.profile.role === "seller" && existing.seller_id !== req.user.id) {
@@ -1519,13 +1804,29 @@ app.get("/api/users", requireUser, requireRole("admin"), async (req, res) => {
   products.forEach((p) => {
     countBySeller[p.seller_id] = (countBySeller[p.seller_id] || 0) + 1;
   });
+  const courierRows =
+    role === "courier"
+      ? await prisma.courierProfile.findMany()
+      : await prisma.courierProfile.findMany({
+          where: { user_id: { in: profiles.map((p) => p.id) } },
+        });
+  const courierById = Object.fromEntries(courierRows.map((c) => [c.user_id, c]));
 
   res.json({
-    users: profiles.map((p) => ({
-      ...p,
-      email: emailById[p.id] || null,
-      product_count: countBySeller[p.id] || 0,
-    })),
+    users: profiles.map((p) => {
+      const courier = courierById[p.id] || null;
+      return {
+        ...p,
+        email: emailById[p.id] || null,
+        product_count: countBySeller[p.id] || 0,
+        vehicle_type: courier?.vehicle_type || null,
+        vehicle_brand: courier?.vehicle_brand || null,
+        plate_number: courier?.plate_number || null,
+        service_area: courier?.service_area || null,
+        is_available: courier?.is_available ?? false,
+        total_deliveries: courier?.total_deliveries ?? 0,
+      };
+    }),
   });
 });
 
@@ -1537,10 +1838,11 @@ app.post("/api/users", requireUser, requireRole("admin"), async (req, res) => {
   const email = String(body.email).trim().toLowerCase();
   const dup = await prisma.user.findUnique({ where: { email } });
   if (dup) return res.status(400).json({ error: "Email sudah terdaftar." });
-  const role = body.role === "seller" || body.role === "admin" ? body.role : "buyer";
+  const role = ["seller", "admin", "courier"].includes(body.role) ? body.role : "buyer";
   try {
     const user = await prisma.user.create({
       data: {
+        id: randomUUID(),
         email,
         phone: body.phone || null,
         password_hash: await bcrypt.hash(String(body.password), 10),
@@ -1559,6 +1861,18 @@ app.post("/api/users", requireUser, requireRole("admin"), async (req, res) => {
         seller_status: role === "seller" ? body.seller_status || "verified" : null,
       },
     });
+    if (role === "courier") {
+      await prisma.courierProfile.create({
+        data: {
+          user_id: user.id,
+          vehicle_type: body.vehicle_type || null,
+          vehicle_brand: body.vehicle_brand || null,
+          plate_number: body.plate_number || null,
+          service_area: body.service_area || body.store_address || null,
+          is_available: body.is_available === true,
+        },
+      });
+    }
     res.status(201).json({ user: { ...profile, email: user.email, product_count: 0 } });
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -1568,14 +1882,41 @@ app.post("/api/users", requireUser, requireRole("admin"), async (req, res) => {
 app.patch("/api/users/:id", requireUser, requireRole("admin"), async (req, res) => {
   const body = req.body || {};
   const data = { updated_at: new Date() };
-  ["full_name", "phone", "store_name", "store_address", "store_description", "account_status", "seller_status", "role", "bio", "gender"].forEach((key) => {
+  ["full_name", "phone", "store_name", "store_address", "store_description", "account_status", "seller_status", "bio", "gender"].forEach((key) => {
     if (body[key] !== undefined) data[key] = body[key];
   });
+  if (body.role !== undefined) {
+    if (!["buyer", "seller", "admin", "courier"].includes(body.role)) {
+      return res.status(400).json({ error: "Role tidak valid." });
+    }
+    data.role = body.role;
+  }
   if (body.date_of_birth !== undefined) data.date_of_birth = toDate(body.date_of_birth);
   try {
     const profile = await prisma.profile.update({ where: { id: req.params.id }, data });
     if (body.email) {
       await prisma.user.update({ where: { id: req.params.id }, data: { email: String(body.email).trim().toLowerCase() } });
+    }
+    if (profile.role === "courier") {
+      const courierData = {};
+      ["vehicle_type", "vehicle_brand", "plate_number", "service_area"].forEach((key) => {
+        if (body[key] !== undefined) courierData[key] = body[key] || null;
+      });
+      if (body.is_available !== undefined) courierData.is_available = body.is_available === true;
+      const existing = await prisma.courierProfile.findUnique({ where: { user_id: req.params.id } });
+      if (existing || Object.keys(courierData).length) {
+        await prisma.courierProfile.upsert({
+          where: { user_id: req.params.id },
+          update: courierData,
+          create: { user_id: req.params.id, ...courierData },
+        });
+      }
+    }
+    if (body.password) {
+      await prisma.user.update({
+        where: { id: req.params.id },
+        data: { password_hash: await bcrypt.hash(String(body.password), 10) },
+      });
     }
     res.json({ user: profile });
   } catch (err) {
@@ -1586,6 +1927,13 @@ app.patch("/api/users/:id", requireUser, requireRole("admin"), async (req, res) 
 app.delete("/api/users/:id", requireUser, requireRole("admin"), async (req, res) => {
   if (req.params.id === req.user.id) return res.status(400).json({ error: "Tidak dapat menghapus akun sendiri." });
   try {
+    const activeShipments = await prisma.shipment.count({
+      where: { courier_id: req.params.id, status: { in: ["picked_up", "on_delivery"] } },
+    });
+    if (activeShipments > 0) {
+      return res.status(400).json({ error: "Kurir masih memiliki pengiriman aktif. Nonaktifkan akun atau selesaikan pengiriman terlebih dahulu." });
+    }
+    await prisma.courierProfile.deleteMany({ where: { user_id: req.params.id } });
     await prisma.profile.deleteMany({ where: { id: req.params.id } });
     await prisma.user.delete({ where: { id: req.params.id } });
     res.json({ ok: true });
@@ -1603,6 +1951,12 @@ app.get("/api/orders", requireUser, async (req, res) => {
     const role = req.profile?.role;
     let where = {};
     if (role === "buyer") where.buyer_id = req.user.id;
+    if (role === "courier") {
+      const shipments = await prisma.shipment.findMany({ where: { courier_id: req.user.id }, select: { order_id: true } });
+      const orderIds = shipments.map((s) => s.order_id);
+      if (!orderIds.length) return res.json({ orders: [] });
+      where.id = { in: orderIds };
+    }
     if (role === "seller") {
       const sellerItems = await prisma.orderItem.findMany({ where: { seller_id: req.user.id }, select: { order_id: true } });
       const orderIds = [...new Set(sellerItems.map((i) => i.order_id))];
@@ -1673,7 +2027,19 @@ app.get("/api/orders", requireUser, async (req, res) => {
   }
 });
 
-const ORDER_STATUSES = ["waiting_payment", "paid", "shipped", "completed", "cancelled"];
+const ORDER_STATUSES = [
+  "waiting_payment",
+  "paid",
+  "processing",
+  "ready_to_ship",
+  "picked_up",
+  "on_delivery",
+  "delivered",
+  "completed",
+  "cancelled",
+  "delivery_failed",
+  "shipped", // status lama, dipertahankan agar data & riwayat tidak rusak
+];
 
 app.get("/api/orders/notifications", requireUser, async (req, res) => {
   try {
@@ -1764,48 +2130,66 @@ app.patch("/api/orders/:id", requireUser, async (req, res) => {
 
     const isBuyer = order.buyer_id === req.user.id;
     const isSeller = orderItems.some((i) => i.seller_id === req.user.id);
-    const isAdmin = role === "admin";
-    if (!isBuyer && !isSeller && !isAdmin) return res.status(403).json({ error: "Akses ditolak." });
+    // Admin bersifat read-only untuk pesanan. Perubahan status pengiriman
+    // hanya boleh dilakukan seller (siap dikirim) atau kurir.
+    if (role === "admin") {
+      return res.status(403).json({ error: "Admin hanya dapat melihat pesanan." });
+    }
+    if (!isBuyer && !isSeller) return res.status(403).json({ error: "Akses ditolak." });
 
     const body = req.body || {};
     const data = { updated_at: new Date() };
-    const nextStatus = body.status;
-    if (nextStatus !== undefined) {
+    const nextStatusRaw = body.status;
+    if (nextStatusRaw !== undefined) {
+      // Kompatibilitas klien lama: seller yang mengirim "shipped" dianggap
+      // menandai pesanan siap dikirim, bukan mengubah status pengiriman.
+      const nextStatus = role === "seller" && nextStatusRaw === "shipped" ? "ready_to_ship" : nextStatusRaw;
       if (!ORDER_STATUSES.includes(nextStatus)) return res.status(400).json({ error: "Status tidak valid." });
-      // Mode simulasi hanya untuk pengembangan. Di produksi, paid harus dari
-      // webhook gateway dan completed dari konfirmasi/auto-complete seller.
-      const simulationStatus = process.env.ALLOW_SIMULATION_STATUS === "true" || process.env.NODE_ENV !== "production";
-      const allowed = simulationStatus
-        ? {
-            buyer: ["paid", "completed", "cancelled"],
-            seller: ["paid", "shipped", "cancelled"],
-            admin: ORDER_STATUSES,
-          }
-        : {
-            buyer: ["cancelled"],
-            seller: ["shipped", "cancelled"],
-            admin: ORDER_STATUSES,
-          };
-      if (role !== "admin" && !allowed[role]?.includes(nextStatus)) {
+
+      const allowed = {
+        buyer: ["completed", "cancelled"],
+        seller: ["processing", "ready_to_ship", "cancelled"],
+      };
+      if (!allowed[role]?.includes(nextStatus)) {
         return res.status(403).json({ error: "Anda tidak dapat mengubah ke status ini." });
       }
+
+      if (role === "buyer") {
+        if (nextStatus === "completed" && !["delivered", "shipped"].includes(order.status)) {
+          return res.status(400).json({ error: "Pesanan belum diterima, konfirmasi belum dapat dilakukan." });
+        }
+        if (nextStatus === "cancelled" && !["waiting_payment", "paid"].includes(order.status)) {
+          return res.status(400).json({ error: "Pesanan sudah diproses dan tidak dapat dibatalkan." });
+        }
+      }
+
+      if (role === "seller") {
+        if (nextStatus === "processing" && !["paid", "processing"].includes(order.status)) {
+          return res.status(400).json({ error: "Pesanan belum dibayar atau sudah diproses." });
+        }
+        if (nextStatus === "ready_to_ship" && !["paid", "processing", "ready_to_ship"].includes(order.status)) {
+          return res.status(400).json({ error: "Pesanan belum siap untuk dikirim." });
+        }
+        if (nextStatus === "cancelled" && !["waiting_payment", "paid", "processing"].includes(order.status)) {
+          return res.status(400).json({ error: "Pesanan sedang/ sudah dikirim dan tidak dapat dibatalkan." });
+        }
+      }
+
       if (nextStatus !== order.status) {
         data.status = nextStatus;
-        if (nextStatus === "paid") {
-          data.payment_status = order.payment_status && order.payment_status !== "pending" ? order.payment_status : "settlement";
-          data.payment_mode = order.payment_mode || "simulation";
-          data.paid_at = order.paid_at || new Date();
-        }
-        if (nextStatus === "shipped") {
-          data.processed_at = order.processed_at || new Date();
-          data.shipped_at = new Date();
-        }
+        if (nextStatus === "processing") data.processed_at = order.processed_at || new Date();
+        if (nextStatus === "ready_to_ship") data.processed_at = order.processed_at || new Date();
         if (nextStatus === "completed") data.completed_at = new Date();
         if (nextStatus === "cancelled") data.cancelled_at = new Date();
       }
     }
     if (body.tracking_number !== undefined) data.tracking_number = body.tracking_number || null;
-    if (body.courier !== undefined) data.courier = body.courier || null;
+    if (body.courier !== undefined) {
+      if (role === "seller" && body.courier !== order.courier) {
+        return res.status(403).json({ error: "Kurir ditentukan oleh pembeli dan tidak dapat diubah seller." });
+      }
+      data.courier = body.courier || null;
+    }
     if (body.shipping_eta !== undefined) data.shipping_eta = body.shipping_eta || null;
     if (body.shipping_deadline !== undefined) data.shipping_deadline = toDate(body.shipping_deadline);
     if (body.cancel_reason !== undefined) data.cancel_reason = body.cancel_reason || null;
@@ -1818,12 +2202,16 @@ app.patch("/api/orders/:id", requireUser, async (req, res) => {
       resultOrder = await decrementStockForOrder(resultOrder);
     }
 
-    if (["paid", "shipped", "completed"].includes(resultOrder.status)) {
+    if (resultOrder.status === "ready_to_ship") {
+      await ensureShipmentForOrder(resultOrder, orderItems);
+    }
+
+    if (["paid", "shipped", "completed", "ready_to_ship", "picked_up", "on_delivery", "delivered"].includes(resultOrder.status)) {
       await ensureOrderTracking(resultOrder);
-      await syncPlatformLedger(resultOrder, resultOrder.status === "completed" ? "settled" : "held");
-    } else if (resultOrder.status === "cancelled") {
+      await syncPlatformLedger(resultOrder, "settled");
+    } else if (["cancelled", "delivery_failed"].includes(resultOrder.status)) {
       await ensureOrderTracking(resultOrder);
-      await syncPlatformLedger(resultOrder, "cancelled");
+      if (resultOrder.status === "cancelled") await syncPlatformLedger(resultOrder, "cancelled");
     }
 
     if (willCancel) resultOrder = await restoreStockForOrder(resultOrder);
@@ -1854,12 +2242,20 @@ app.post("/api/orders", requireUser, requireRole("buyer", "admin"), async (req, 
     id: true,
     seller_id: true,
     price: true,
+    stock: true,
     name: true,
     image_url: true,
     weight_kg: true,
     length_cm: true,
     width_cm: true,
     height_cm: true,
+    is_flash_sale: true,
+    flash_sale_quota: true,
+    flash_sale_price: true,
+    flash_sale_limit_per_buyer: true,
+    flash_sale_starts_at: true,
+    flash_sale_ends_at: true,
+    flash_sale_enabled: true,
   };
 
   const resolvedItems = await Promise.all(
@@ -1876,7 +2272,8 @@ app.post("/api/orders", requireUser, requireRole("buyer", "admin"), async (req, 
       }
 
       // Harga dan atribut pengiriman selalu diambil dari database, bukan dari client.
-      const price = Number(product?.price ?? 0);
+      const flashSale = product ? isFlashSaleActive(product) : false;
+      const price = Number(flashSale ? product.flash_sale_price : product?.price ?? 0);
       return {
         product_id: product?.id || null,
         seller_id: product?.seller_id || null,
@@ -1885,6 +2282,12 @@ app.post("/api/orders", requireUser, requireRole("buyer", "admin"), async (req, 
         price,
         qty,
         subtotal: Math.round(price * qty),
+        flashSale,
+        flashSaleQuota: Number(product?.flash_sale_quota || 0),
+        flashSaleStock: Number(product?.stock || 0),
+        flashSaleLimitPerBuyer: Number(product?.flash_sale_limit_per_buyer || 0),
+        flashSaleStartsAt: product?.flash_sale_starts_at || null,
+        flashSaleEndsAt: product?.flash_sale_ends_at || null,
         weightKg: positiveNumberField(product?.weight_kg, 1),
         lengthCm: positiveNumberField(product?.length_cm, 20),
         widthCm: positiveNumberField(product?.width_cm, 15),
@@ -1892,6 +2295,63 @@ app.post("/api/orders", requireUser, requireRole("buyer", "admin"), async (req, 
       };
     })
   );
+
+  const saleItems = resolvedItems.filter((item) => item.flashSale);
+  if (saleItems.length) {
+    const saleProducts = new Map(saleItems.map((item) => [item.product_id, item]));
+    const productIds = [...saleProducts.keys()];
+    const existingItems = await prisma.orderItem.findMany({
+      where: { product_id: { in: productIds } },
+      select: { product_id: true, order_id: true, qty: true },
+    });
+    const orderIds = [...new Set(existingItems.map((item) => item.order_id))];
+    const relevantOrders = orderIds.length
+      ? await prisma.order.findMany({
+          where: {
+            id: { in: orderIds },
+            status: { in: ["waiting_payment", ...FLASH_SALE_REVENUE_STATUSES] },
+          },
+          select: { id: true, buyer_id: true, status: true, created_at: true },
+        })
+      : [];
+    const ordersById = new Map(relevantOrders.map((order) => [order.id, order]));
+    const purchasedByProduct = new Map();
+    const purchasedByBuyer = new Map();
+    const now = new Date();
+    existingItems.forEach((item) => {
+      const product = saleProducts.get(item.product_id);
+      const order = ordersById.get(item.order_id);
+      if (!product || !order) return;
+      if (order.status === "waiting_payment" && now.getTime() - new Date(order.created_at).getTime() > 24 * 60 * 60 * 1000) return;
+      if (product.flashSaleStartsAt && order.created_at < product.flashSaleStartsAt) return;
+      if (product.flashSaleEndsAt && order.created_at > product.flashSaleEndsAt) return;
+      const qty = Math.max(0, Number(item.qty || 0));
+      purchasedByProduct.set(item.product_id, (purchasedByProduct.get(item.product_id) || 0) + qty);
+      if (order.buyer_id === req.user.id) {
+        const key = `${item.product_id}:${req.user.id}`;
+        purchasedByBuyer.set(key, (purchasedByBuyer.get(key) || 0) + qty);
+      }
+    });
+
+    const requestedByProduct = new Map();
+    saleItems.forEach((item) => {
+      requestedByProduct.set(item.product_id, (requestedByProduct.get(item.product_id) || 0) + item.qty);
+    });
+    for (const [productId, requested] of requestedByProduct) {
+      const product = saleProducts.get(productId);
+      const sold = purchasedByProduct.get(productId) || 0;
+      if (requested > product.flashSaleStock) {
+        return res.status(400).json({ error: "Stok produk tidak mencukupi." });
+      }
+      if (sold + requested > product.flashSaleQuota) {
+        return res.status(400).json({ error: "Stok flash sale tidak mencukupi." });
+      }
+      const buyerKey = `${productId}:${req.user.id}`;
+      if ((purchasedByBuyer.get(buyerKey) || 0) + requested > product.flashSaleLimitPerBuyer) {
+        return res.status(400).json({ error: "Batas pembelian flash sale per pembeli terlampaui." });
+      }
+    }
+  }
 
   // Hitung biaya admin seller dari lama berjualan + jumlah produk terjual.
   const sellerIds = [...new Set(resolvedItems.map((i) => i.seller_id).filter(Boolean))];
@@ -1956,6 +2416,7 @@ app.post("/api/orders", requireUser, requireRole("buyer", "admin"), async (req, 
   const total = subtotal + shippingFee + insuranceFee + packingFee;
   const sellerFeeRate = subtotal > 0 ? Number((sellerFeeTotal / subtotal).toFixed(4)) : 0;
 
+  const paymentSplit = paymentPolicy.computeDualPaymentAmounts({ total, items: resolvedItems });
   let order;
   try {
     order = await prisma.order.create({
@@ -1985,6 +2446,8 @@ app.post("/api/orders", requireUser, requireRole("buyer", "admin"), async (req, 
         shipping_breakdown: shipping,
         stock_decremented: false,
         total,
+        seller_payment_amount: paymentSplit.sellerAmount,
+        admin_payment_amount: paymentSplit.adminAmount,
       },
     });
   } catch (err) {
@@ -2034,10 +2497,302 @@ app.post("/api/orders", requireUser, requireRole("buyer", "admin"), async (req, 
 /* ------------------------------------------------------------------ */
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || process.env.CLIENT_ORIGIN || "http://localhost:3000";
-const MIDTRANS_SERVER_KEY = process.env.MIDTRANS_SERVER_KEY || "";
-const MIDTRANS_CLIENT_KEY = process.env.MIDTRANS_CLIENT_KEY || process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "";
-const MIDTRANS_PRODUCTION = paymentPolicy.isLivePayment();
+// Dua akun Midtrans: akun seller menagih subtotal - fee admin, akun admin
+// menagih fee admin + ongkir/asuransi/packing. Key lama tetap dipakai sebagai
+// fallback akun seller agar konfigurasi single-account sebelumnya tidak rusak.
+const MIDTRANS_SELLER_SERVER_KEY = (process.env.MIDTRANS_SELLER_SERVER_KEY || process.env.MIDTRANS_SERVER_KEY || "").trim();
+const MIDTRANS_ADMIN_SERVER_KEY = (process.env.MIDTRANS_ADMIN_SERVER_KEY || "").trim();
+const MIDTRANS_LEGACY_SERVER_KEY = (process.env.MIDTRANS_SERVER_KEY || MIDTRANS_SELLER_SERVER_KEY || "").trim();
+const CRON_SECRET = String(process.env.CRON_SECRET || "").trim();
 const MIDTRANS_SNAP_BASE = paymentPolicy.getSnapBase();
+const MIDTRANS_STATUS_BASE = paymentPolicy.getStatusBase();
+
+const MIDTRANS_ACCOUNTS = {
+  seller: { serverKey: MIDTRANS_SELLER_SERVER_KEY },
+  admin: { serverKey: MIDTRANS_ADMIN_SERVER_KEY },
+};
+const midtransTransactionsInFlight = new Map();
+
+function midtransAuthHeader(serverKey) {
+  return `Basic ${Buffer.from(`${serverKey}:`).toString("base64")}`;
+}
+
+function itemSellerNet(item) {
+  const net = Number(item.seller_net || 0);
+  if (net > 0) return net;
+  return Math.max(0, Number(item.subtotal || 0) - Number(item.seller_fee || 0));
+}
+
+/**
+ * Total yang dibayar buyer dipecah menjadi porsi seller (subtotal - fee admin)
+ * dan porsi admin (fee admin + ongkir + asuransi + packing).
+ */
+function computePaymentSplit(order, items) {
+  return paymentPolicy.computeDualPaymentAmounts({ total: order.total, items });
+}
+
+function customerDetailsFor(req) {
+  return {
+    first_name: req.profile?.full_name || req.profile?.username || "Pembeli",
+    email: req.user?.email || undefined,
+    phone: req.profile?.phone || undefined,
+  };
+}
+
+async function requestSnapTransaction({ serverKey, payload }) {
+  const response = await fetch(MIDTRANS_SNAP_BASE, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      Authorization: midtransAuthHeader(serverKey),
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !data.token) {
+    throw new Error(data.error_messages?.join(", ") || "Gagal membuat transaksi Midtrans.");
+  }
+  return data;
+}
+
+async function fetchMidtransStatus({ serverKey, midtransOrderId }) {
+  const url = `${MIDTRANS_STATUS_BASE}/v2/${encodeURIComponent(midtransOrderId)}/status`;
+  const response = await fetch(url, {
+    method: "GET",
+    headers: { Accept: "application/json", Authorization: midtransAuthHeader(serverKey) },
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok, httpStatus: response.status, data };
+}
+
+function midtransStatusError(result, context) {
+  if (result.httpStatus === 403) {
+    return `Midtrans menolak pemeriksaan status ${context} (HTTP 403). Pastikan MIDTRANS_IS_PRODUCTION dan Server Key cocok dengan akun serta transaksi. Ini bukan bukti pembayaran ditolak; webhook yang valid tetap akan memperbarui pesanan.`;
+  }
+  const detail = result.data.status_message || result.data.error;
+  return `${context}: ${detail || `Midtrans merespons HTTP ${result.httpStatus || "tidak diketahui"}.`}`;
+}
+
+/**
+ * Simpan status satu porsi pembayaran. Saat kedua porsi lunas, pesanan baru
+ * diproses (stok dikurangi, tracking dibuat, ledger dicatat) lewat markOrderPaid.
+ */
+async function applyDualPaymentStatus(order, role, transactionStatus, options = {}) {
+  if (!order || !["seller", "admin"].includes(role)) return order;
+  const statusField = role === "seller" ? "seller_payment_status" : "admin_payment_status";
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id} FOR UPDATE`;
+    const current = await tx.order.findUnique({ where: { id: order.id } });
+    if (!current) return { order, shouldActivate: false, reversed: false };
+
+    const roleStatus = paymentPolicy.normalizeMidtransLegStatus({
+      transactionStatus,
+      fraudStatus: options.fraudStatus,
+      currentStatus: current[statusField],
+    });
+    if (!roleStatus) return { order: current, shouldActivate: false, reversed: false };
+
+    const updated = await tx.order.update({
+      where: { id: current.id },
+      data: {
+        [statusField]: roleStatus,
+        payment_mode: "midtrans",
+        payment_method: options.paymentType || current.payment_method,
+        updated_at: new Date(),
+      },
+    });
+    const paymentStatus = paymentPolicy.combineDualPaymentStatus({
+      sellerStatus: updated.seller_payment_status,
+      adminStatus: updated.admin_payment_status,
+      sellerAmount: updated.seller_payment_amount,
+      adminAmount: updated.admin_payment_amount,
+    });
+    const shouldActivate =
+      paymentStatus === "settlement" &&
+      ["waiting_payment", "paid", "shipped", "completed"].includes(current.status);
+    const finalOrder = await tx.order.update({
+      where: { id: updated.id },
+      data: {
+        payment_status: paymentStatus,
+        ...(shouldActivate
+          ? {
+              ...(current.status === "waiting_payment" ? { status: "paid" } : {}),
+              paid_at: current.paid_at || new Date(),
+            }
+          : {}),
+        updated_at: new Date(),
+      },
+    });
+    return {
+      order: finalOrder,
+      shouldActivate,
+      reversed: paymentPolicy.isReversedPaymentStatus(paymentStatus),
+    };
+  });
+
+  if (result.reversed) await syncPlatformLedger(result.order, "reversed");
+  if (result.shouldActivate) {
+    return markOrderPaid(result.order, {
+      paymentMode: "midtrans",
+      paymentStatus: "settlement",
+      midtransOrderId:
+        result.order.seller_midtrans_order_id ||
+        result.order.midtrans_order_id ||
+        result.order.order_number,
+    });
+  }
+  return result.order;
+}
+
+async function syncDualPaymentStatuses(order) {
+  let updated = order;
+  for (const role of ["seller", "admin"]) {
+    const orderIdField = role === "seller" ? "seller_midtrans_order_id" : "admin_midtrans_order_id";
+    const amountField = role === "seller" ? "seller_payment_amount" : "admin_payment_amount";
+    const transactionOrderId = updated[orderIdField];
+    const expectedAmount = Number(updated[amountField] || 0);
+    if (!transactionOrderId || expectedAmount <= 0) continue;
+
+    const result = await fetchMidtransStatus({
+      serverKey: MIDTRANS_ACCOUNTS[role].serverKey,
+      midtransOrderId: transactionOrderId,
+    });
+    if (!result.ok) {
+      if (String(result.data.status_code || "") === "404") {
+        const checkedAt = new Date();
+        await prisma.order.update({
+          where: { id: updated.id },
+          data: { updated_at: checkedAt },
+        });
+        updated = { ...updated, updated_at: checkedAt };
+        continue;
+      }
+      throw new Error(midtransStatusError(result, `pembayaran akun ${role}`));
+    }
+    if (
+      String(result.data.order_id || "") !== String(transactionOrderId) ||
+      !paymentPolicy.amountsMatch(expectedAmount, result.data.gross_amount)
+    ) {
+      throw new Error(`Data transaksi Midtrans akun ${role} tidak sesuai dengan pesanan.`);
+    }
+    if (!result.data.transaction_status) {
+      throw new Error(`Midtrans tidak mengembalikan status pembayaran akun ${role}.`);
+    }
+    updated = await applyDualPaymentStatus(updated, role, result.data.transaction_status, {
+      fraudStatus: result.data.fraud_status,
+      paymentType: result.data.payment_type,
+    });
+  }
+  return updated;
+}
+
+async function applyLegacyMidtransStatus(order, transactionStatus, options = {}) {
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM orders WHERE id = ${order.id} FOR UPDATE`;
+    const current = await tx.order.findUnique({ where: { id: order.id } });
+    if (!current) return { order, shouldActivate: false, shouldCancel: false, reversed: false };
+
+    const paymentStatus = paymentPolicy.normalizeMidtransLegStatus({
+      transactionStatus,
+      fraudStatus: options.fraudStatus,
+      currentStatus: current.payment_status,
+    });
+    if (!paymentStatus) {
+      return { order: current, shouldActivate: false, shouldCancel: false, reversed: false };
+    }
+
+    const now = new Date();
+    const shouldActivate =
+      paymentStatus === "settlement" &&
+      ["waiting_payment", "paid", "shipped", "completed"].includes(current.status);
+    const shouldCancel =
+      ["expired", "failed"].includes(paymentStatus) && current.status === "waiting_payment";
+    const updated = await tx.order.update({
+      where: { id: current.id },
+      data: {
+        payment_status: paymentStatus,
+        payment_mode: "midtrans",
+        payment_method: options.paymentType || current.payment_method,
+        ...(shouldActivate
+          ? {
+              ...(current.status === "waiting_payment" ? { status: "paid" } : {}),
+              paid_at: current.paid_at || now,
+            }
+          : {}),
+        ...(shouldCancel
+          ? {
+              status: "cancelled",
+              cancelled_at: now,
+              cancel_reason: "Pembayaran tidak berhasil.",
+            }
+          : {}),
+        updated_at: now,
+      },
+    });
+    return {
+      order: updated,
+      shouldActivate,
+      shouldCancel,
+      reversed: paymentPolicy.isReversedPaymentStatus(paymentStatus),
+    };
+  });
+
+  if (result.reversed) {
+    await syncPlatformLedger(result.order, "reversed");
+  } else if (result.shouldCancel) {
+    const stockRestored = await restoreStockForOrder(result.order);
+    await ensureOrderTracking(stockRestored);
+    await syncPlatformLedger(stockRestored, "cancelled");
+  }
+  if (result.shouldActivate) {
+    return markOrderPaid(result.order, {
+      paymentMode: "midtrans",
+      paymentStatus: "settlement",
+      midtransOrderId: options.midtransOrderId,
+    });
+  }
+  return result.order;
+}
+
+async function syncLegacyPaymentStatus(order) {
+  const transactionOrderId = order.midtrans_order_id || order.order_number;
+  if (!transactionOrderId) return order;
+  if (!MIDTRANS_LEGACY_SERVER_KEY) {
+    throw new Error("Server key Midtrans lama belum dikonfigurasi.");
+  }
+
+  const result = await fetchMidtransStatus({
+    serverKey: MIDTRANS_LEGACY_SERVER_KEY,
+    midtransOrderId: transactionOrderId,
+  });
+  if (!result.ok && String(result.data.status_code || "") === "404") {
+    const checkedAt = new Date();
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { updated_at: checkedAt },
+    });
+    return { ...order, updated_at: checkedAt };
+  }
+  if (!result.ok) {
+    throw new Error(midtransStatusError(result, "pembayaran"));
+  }
+  if (
+    (String(result.data.order_id || "") !== String(transactionOrderId) ||
+      !paymentPolicy.amountsMatch(order.total, result.data.gross_amount))
+  ) {
+    throw new Error("Data transaksi Midtrans lama tidak sesuai dengan pesanan.");
+  }
+  if (!result.data.transaction_status) {
+    throw new Error("Midtrans tidak mengembalikan status pembayaran lama.");
+  }
+
+  return applyLegacyMidtransStatus(order, result.data.transaction_status, {
+    fraudStatus: result.data.fraud_status,
+    paymentType: result.data.payment_type,
+    midtransOrderId: transactionOrderId,
+  });
+}
 
 async function getOrderForUser(orderId, req) {
   if (!isUuid(orderId)) return { order: null, items: [] };
@@ -2048,7 +2803,10 @@ async function getOrderForUser(orderId, req) {
   const isBuyer = Boolean(userId) && order.buyer_id === userId;
   const isSeller = Boolean(userId) && items.some((item) => item.seller_id === userId);
   const isAdmin = req.profile?.role === "admin";
-  if (!isBuyer && !isSeller && !isAdmin) return { order: null, items: [] };
+  const isCourier = Boolean(userId) && req.profile?.role === "courier"
+    ? Boolean(await prisma.shipment.findFirst({ where: { order_id: orderId, courier_id: userId }, select: { id: true } }))
+    : false;
+  if (!isBuyer && !isSeller && !isAdmin && !isCourier) return { order: null, items: [] };
   return { order, items };
 }
 
@@ -2058,15 +2816,408 @@ app.get("/api/orders/:id/tracking", requireUser, async (req, res) => {
     if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
 
     await ensureOrderTracking(order);
-    const events = await prisma.orderTracking.findMany({
-      where: { order_id: order.id },
-      orderBy: { created_at: "asc" },
-    });
+    const [events, shipment] = await Promise.all([
+      prisma.orderTracking.findMany({
+        where: { order_id: order.id },
+        orderBy: { created_at: "asc" },
+      }),
+      prisma.shipment.findUnique({ where: { order_id: order.id } }),
+    ]);
 
     res.json({
       order: mapOrder(order, items),
       events: events.map(serializeTracking),
+      shipment: shipment
+        ? {
+            id: shipment.id,
+            status: shipment.status,
+            status_label: SHIPMENT_STATUS_LABELS[shipment.status] || shipment.status,
+            courier_name: shipment.courier_name,
+            courier_service: shipment.courier_service,
+            tracking_number: shipment.tracking_number,
+            proof_url: shipment.proof_url,
+            recipient_note: shipment.recipient_note,
+            failed_reason: shipment.failed_reason,
+            picked_up_at: shipment.picked_up_at,
+            delivered_at: shipment.delivered_at,
+          }
+        : null,
     });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+/* ------------------------------------------------------------------ */
+/* Kurir (COURIER)                                                     */
+/* ------------------------------------------------------------------ */
+
+const COURIER_TRANSITIONS = {
+  picked_up: ["on_delivery", "delivery_failed"],
+  on_delivery: ["delivered", "delivery_failed"],
+};
+
+const SHIPMENT_STATUS_LABELS = {
+  ready_to_ship: "Siap Dikirim",
+  picked_up: "Diambil Kurir",
+  on_delivery: "Dalam Pengiriman",
+  delivered: "Terkirim",
+  delivery_failed: "Gagal Dikirim",
+};
+
+function sanitizeShipment(shipment, extra = {}) {
+  return {
+    id: shipment.id,
+    order_id: shipment.order_id,
+    order_number: shipment.order_number,
+    status: shipment.status,
+    status_label: SHIPMENT_STATUS_LABELS[shipment.status] || shipment.status,
+    courier_service: shipment.courier_service,
+    tracking_number: shipment.tracking_number,
+    recipient_name: shipment.recipient_name,
+    recipient_phone: shipment.recipient_phone,
+    destination_address: shipment.destination_address,
+    destination_city: shipment.destination_city,
+    destination_province: shipment.destination_province,
+    destination_postal: shipment.destination_postal,
+    package_notes: shipment.package_notes,
+    weight_kg: Number(shipment.weight_kg || 0),
+    shipping_fee: Number(shipment.shipping_fee || 0),
+    proof_url: shipment.proof_url,
+    proof_note: shipment.proof_note,
+    recipient_note: shipment.recipient_note,
+    failed_reason: shipment.failed_reason,
+    claimed_at: shipment.claimed_at,
+    picked_up_at: shipment.picked_up_at,
+    on_delivery_at: shipment.on_delivery_at,
+    delivered_at: shipment.delivered_at,
+    failed_at: shipment.failed_at,
+    created_at: shipment.created_at,
+    updated_at: shipment.updated_at,
+    ...extra,
+  };
+}
+
+async function attachCourierExtras(shipments) {
+  if (!shipments.length) return [];
+  const orderIds = shipments.map((s) => s.order_id);
+  const buyerIds = [...new Set(shipments.map((s) => s.buyer_id))];
+  const [items, buyers] = await Promise.all([
+    prisma.orderItem.findMany({
+      where: { order_id: { in: orderIds } },
+      select: { order_id: true, product_name: true, product_image: true, qty: true },
+      orderBy: { created_at: "asc" },
+    }),
+    prisma.profile.findMany({
+      where: { id: { in: buyerIds } },
+      select: { id: true, full_name: true, username: true, phone: true },
+    }),
+  ]);
+  const itemsByOrder = {};
+  items.forEach((item) => {
+    (itemsByOrder[item.order_id] = itemsByOrder[item.order_id] || []).push({
+      product_name: item.product_name,
+      product_image: item.product_image,
+      qty: Number(item.qty || 0),
+    });
+  });
+  const buyerById = {};
+  buyers.forEach((buyer) => {
+    buyerById[buyer.id] = {
+      full_name: buyer.full_name || buyer.username || "Pembeli",
+      phone: buyer.phone || null,
+    };
+  });
+  return shipments.map((shipment) =>
+    sanitizeShipment(shipment, {
+      buyer_name: buyerById[shipment.buyer_id]?.full_name || shipment.recipient_name || "Pembeli",
+      items: itemsByOrder[shipment.order_id] || [],
+    }),
+  );
+}
+
+async function loadOwnedShipment(req, res) {
+  const shipment = await prisma.shipment.findUnique({ where: { id: req.params.id } });
+  if (!shipment) {
+    res.status(404).json({ error: "Pengiriman tidak ditemukan." });
+    return null;
+  }
+  if (shipment.courier_id !== req.user.id) {
+    res.status(403).json({ error: "Pengiriman ini bukan tugas Anda." });
+    return null;
+  }
+  return shipment;
+}
+
+app.get("/api/courier/summary", requireUser, requireRole("courier"), async (req, res) => {
+  const courierId = req.user.id;
+  const [available, active, delivered, failed] = await Promise.all([
+    prisma.shipment.count({ where: { courier_id: null, status: "ready_to_ship" } }),
+    prisma.shipment.count({ where: { courier_id: courierId, status: { in: ["picked_up", "on_delivery"] } } }),
+    prisma.shipment.count({ where: { courier_id: courierId, status: "delivered" } }),
+    prisma.shipment.count({ where: { courier_id: courierId, status: "delivery_failed" } }),
+  ]);
+  res.json({ available, active, delivered, failed });
+});
+
+app.get("/api/courier/available", requireUser, requireRole("courier"), async (req, res) => {
+  const shipments = await prisma.shipment.findMany({
+    where: { status: "ready_to_ship", courier_id: null },
+    orderBy: { created_at: "asc" },
+    take: 50,
+  });
+  res.json({ shipments: await attachCourierExtras(shipments) });
+});
+
+app.post("/api/courier/shipments/:id/claim", requireUser, requireRole("courier"), async (req, res) => {
+  const now = new Date();
+  const courierName = req.profile?.full_name || req.profile?.username || req.user.email;
+  try {
+    const claimed = await prisma.$transaction(async (tx) => {
+      const result = await tx.shipment.updateMany({
+        where: { id: req.params.id, courier_id: null, status: "ready_to_ship" },
+        data: {
+          courier_id: req.user.id,
+          courier_name: courierName,
+          status: "picked_up",
+          claimed_at: now,
+          picked_up_at: now,
+        },
+      });
+      if (result.count === 0) return null;
+      const shipment = await tx.shipment.findUnique({ where: { id: req.params.id } });
+      if (!shipment) return null;
+      await tx.order.update({
+        where: { id: shipment.order_id },
+        data: { status: "picked_up", shipped_at: now, updated_at: now },
+      });
+      await tx.shipmentEvent.create({
+        data: {
+          shipment_id: shipment.id,
+          order_id: shipment.order_id,
+          actor_id: req.user.id,
+          actor_role: "courier",
+          status: "picked_up",
+          code: "picked_up",
+          note: "Paket diambil oleh kurir.",
+          meta: { courier_name: courierName },
+        },
+      });
+      await tx.orderTracking.create({
+        data: {
+          order_id: shipment.order_id,
+          code: "picked_up",
+          status: "picked_up",
+          meta: { courier: shipment.courier_service || null, courier_name: courierName },
+          created_at: now,
+        },
+      });
+      return shipment;
+    });
+
+    if (!claimed) {
+      return res.status(409).json({ error: "Tugas sudah diambil kurir lain." });
+    }
+    res.json({ shipment: sanitizeShipment(claimed) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.get("/api/courier/shipments", requireUser, requireRole("courier"), async (req, res) => {
+  const status = req.query.status ? String(req.query.status) : null;
+  const shipments = await prisma.shipment.findMany({
+    where: { courier_id: req.user.id, ...(status ? { status } : {}) },
+    orderBy: { updated_at: "desc" },
+    take: 100,
+  });
+  res.json({ shipments: await attachCourierExtras(shipments) });
+});
+
+app.get("/api/courier/shipments/:id", requireUser, requireRole("courier"), async (req, res) => {
+  const shipment = await loadOwnedShipment(req, res);
+  if (!shipment) return;
+  const [items, events, buyer] = await Promise.all([
+    prisma.orderItem.findMany({
+      where: { order_id: shipment.order_id },
+      select: { product_name: true, product_image: true, qty: true },
+      orderBy: { created_at: "asc" },
+    }),
+    prisma.shipmentEvent.findMany({ where: { shipment_id: shipment.id }, orderBy: { created_at: "asc" } }),
+    prisma.profile.findUnique({
+      where: { id: shipment.buyer_id },
+      select: { full_name: true, username: true, phone: true },
+    }),
+  ]);
+  res.json({
+    shipment: sanitizeShipment(shipment, {
+      buyer_name: buyer?.full_name || buyer?.username || shipment.recipient_name || "Pembeli",
+      items: items.map((item) => ({ ...item, qty: Number(item.qty || 0) })),
+    }),
+    events,
+  });
+});
+
+app.patch("/api/courier/shipments/:id/status", requireUser, requireRole("courier"), async (req, res) => {
+  const shipment = await loadOwnedShipment(req, res);
+  if (!shipment) return;
+
+  const body = req.body || {};
+  const nextStatus = String(body.status || "");
+  const allowedNext = COURIER_TRANSITIONS[shipment.status] || [];
+  if (!allowedNext.includes(nextStatus)) {
+    return res.status(400).json({
+      error: `Status tidak valid. Dari ${SHIPMENT_STATUS_LABELS[shipment.status] || shipment.status} hanya dapat ke ${allowedNext.map((s) => SHIPMENT_STATUS_LABELS[s]).join(" / ") || "-"}.`,
+    });
+  }
+
+  const reason = String(body.reason || body.failed_reason || "").trim();
+  const recipientNote = String(body.recipient_note || body.note || "").trim();
+  const proofUrl = body.proof_url ? String(body.proof_url) : shipment.proof_url;
+
+  if (nextStatus === "delivery_failed" && !reason) {
+    return res.status(400).json({ error: "Alasan gagal kirim wajib diisi." });
+  }
+  if (nextStatus === "delivered" && !proofUrl && !recipientNote) {
+    return res.status(400).json({ error: "Foto bukti atau catatan penerimaan wajib diisi saat paket terkirim." });
+  }
+
+  const now = new Date();
+  const timestampField = {
+    on_delivery: "on_delivery_at",
+    delivered: "delivered_at",
+    delivery_failed: "failed_at",
+  }[nextStatus];
+
+  try {
+    const updated = await prisma.$transaction(async (tx) => {
+      const shipmentUpdate = {
+        status: nextStatus,
+        updated_at: now,
+        ...(timestampField ? { [timestampField]: now } : {}),
+        ...(proofUrl ? { proof_url: proofUrl } : {}),
+        ...(recipientNote ? { recipient_note: recipientNote } : {}),
+        ...(nextStatus === "delivery_failed" ? { failed_reason: reason } : {}),
+      };
+      const result = await tx.shipment.updateMany({
+        where: { id: shipment.id, courier_id: req.user.id, status: shipment.status },
+        data: shipmentUpdate,
+      });
+      if (result.count === 0) return null;
+
+      await tx.order.update({
+        where: { id: shipment.order_id },
+        data: { status: nextStatus, updated_at: now },
+      });
+      await tx.shipmentEvent.create({
+        data: {
+          shipment_id: shipment.id,
+          order_id: shipment.order_id,
+          actor_id: req.user.id,
+          actor_role: "courier",
+          status: nextStatus,
+          code: nextStatus,
+          note: nextStatus === "delivery_failed" ? reason : recipientNote || null,
+          meta: { proof_url: proofUrl || null, reason: reason || null },
+          created_at: now,
+        },
+      });
+      await tx.orderTracking.create({
+        data: {
+          order_id: shipment.order_id,
+          code: nextStatus,
+          status: nextStatus,
+          meta: {
+            courier: shipment.courier_service || null,
+            courier_name: shipment.courier_name || null,
+            reason: reason || null,
+            proof_url: proofUrl || null,
+          },
+          created_at: now,
+        },
+      });
+      if (nextStatus === "delivered") {
+        await tx.courierProfile.updateMany({
+          where: { user_id: req.user.id },
+          data: { total_deliveries: { increment: 1 } },
+        });
+      }
+      return tx.shipment.findUnique({ where: { id: shipment.id } });
+    });
+
+    if (!updated) {
+      return res.status(409).json({ error: "Status pengiriman sudah berubah. Muat ulang halaman." });
+    }
+    res.json({ shipment: sanitizeShipment(updated) });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+app.post("/api/courier/shipments/:id/proof", requireUser, requireRole("courier"), handleUpload, async (req, res) => {
+  const shipment = await loadOwnedShipment(req, res);
+  if (!shipment) return;
+  if (!req.file) return res.status(400).json({ error: "File bukti tidak ditemukan." });
+
+  const bucket = ALLOWED_BUCKETS.includes(req.body?.bucket) ? req.body.bucket : "delivery-proof";
+  const rel = safeUploadPath(req.body?.path || req.file.filename, "file");
+  const proofUrl = `${apiBaseUrl}/uploads/${bucket}/${rel}`;
+  const note = String(req.body?.note || "").trim() || null;
+
+  const updated = await prisma.shipment.update({
+    where: { id: shipment.id },
+    data: { proof_url: proofUrl, proof_note: note },
+  });
+  await prisma.shipmentEvent.create({
+    data: {
+      shipment_id: shipment.id,
+      order_id: shipment.order_id,
+      actor_id: req.user.id,
+      actor_role: "courier",
+      status: shipment.status,
+      code: "proof_uploaded",
+      note: note || "Foto bukti pengiriman diunggah.",
+      meta: { proof_url: proofUrl },
+    },
+  });
+  res.status(201).json({ proof_url: proofUrl, shipment: sanitizeShipment(updated) });
+});
+
+app.get("/api/courier/profile", requireUser, requireRole("courier"), async (req, res) => {
+  const [profile, courier, user] = await Promise.all([
+    prisma.profile.findUnique({ where: { id: req.user.id } }),
+    prisma.courierProfile.findUnique({ where: { user_id: req.user.id } }),
+    prisma.user.findUnique({ where: { id: req.user.id }, select: { email: true } }),
+  ]);
+  res.json({ profile, courier, email: user?.email || null });
+});
+
+app.patch("/api/courier/profile", requireUser, requireRole("courier"), async (req, res) => {
+  const body = req.body || {};
+  const profileData = {};
+  if (body.full_name !== undefined) profileData.full_name = String(body.full_name || "").trim() || null;
+  if (body.phone !== undefined) profileData.phone = String(body.phone || "").trim() || null;
+  if (body.avatar_url !== undefined) profileData.avatar_url = body.avatar_url || null;
+
+  const courierData = {};
+  ["vehicle_type", "vehicle_brand", "plate_number", "service_area"].forEach((key) => {
+    if (body[key] !== undefined) courierData[key] = String(body[key] || "").trim() || null;
+  });
+  if (body.is_available !== undefined) courierData.is_available = body.is_available === true;
+
+  try {
+    const [profile, courier] = await prisma.$transaction(async (tx) => {
+      const nextProfile = Object.keys(profileData).length
+        ? await tx.profile.update({ where: { id: req.user.id }, data: { ...profileData, updated_at: new Date() } })
+        : await tx.profile.findUnique({ where: { id: req.user.id } });
+      const nextCourier = await tx.courierProfile.upsert({
+        where: { user_id: req.user.id },
+        update: courierData,
+        create: { user_id: req.user.id, ...courierData },
+      });
+      return [nextProfile, nextCourier];
+    });
+    res.json({ profile, courier });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
@@ -2098,6 +3249,180 @@ app.post("/api/orders/:id/simulate-payment", requireUser, async (req, res) => {
   }
 });
 
+function midtransItemDetails(order, items, role, amount) {
+  const details =
+    role === "seller"
+      ? items
+          .map((item, index) => {
+            const price = itemSellerNet(item);
+            return price > 0
+              ? {
+                  id: item.product_id || `item-${index + 1}`,
+                  price,
+                  quantity: 1,
+                  name: `${String(item.product_name || "Produk").slice(0, 38)} (bersih x${Number(item.qty || 1)})`,
+                }
+              : null;
+          })
+          .filter(Boolean)
+      : [
+          {
+            id: "biaya-admin",
+            price: items.reduce((sum, item) => sum + Math.max(0, Number(item.seller_fee || 0)), 0) ||
+              Math.max(0, Number(order.seller_fee || order.product_fee || 0)),
+            quantity: 1,
+            name: "Biaya admin platform",
+          },
+          {
+            id: "ongkir",
+            price: Math.max(0, Number(order.shipping_fee || 0)),
+            quantity: 1,
+            name: "Ongkos kirim",
+          },
+          {
+            id: "asuransi",
+            price: Math.max(0, Number(order.insurance_fee || 0)),
+            quantity: 1,
+            name: "Asuransi pengiriman",
+          },
+          {
+            id: "packing",
+            price: Math.max(0, Number(order.packing_fee || 0)),
+            quantity: 1,
+            name: "Biaya packing",
+          },
+        ].filter((item) => item.price > 0);
+
+  const detailTotal = details.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  if (detailTotal > amount) {
+    throw new Error(`Rincian pembayaran ${role} melebihi nominal transaksi.`);
+  }
+  if (detailTotal < amount) {
+    details.push({
+      id: "penyesuaian",
+      price: amount - detailTotal,
+      quantity: 1,
+      name: "Penyesuaian biaya pesanan",
+    });
+  }
+  if (!details.length && amount > 0) {
+    throw new Error(`Rincian pembayaran ${role} tidak tersedia.`);
+  }
+  return details;
+}
+
+app.post("/api/create-transaction", requireUser, async (req, res) => {
+  const orderId = String(req.body?.order_id || "");
+  const grossAmount = Number(req.body?.gross_amount);
+  if (!Number.isSafeInteger(grossAmount) || grossAmount <= 0) {
+    return res.status(400).json({ error: "gross_amount harus berupa bilangan bulat lebih dari 0." });
+  }
+  try {
+    const { order } = await getOrderForUser(orderId, req);
+    if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+    if (req.profile?.role !== "admin" && order.buyer_id !== req.user.id) {
+      return res.status(403).json({ error: "Akses ditolak." });
+    }
+    if (order.status !== "waiting_payment") {
+      return res.status(400).json({ error: "Pesanan ini sudah tidak menunggu pembayaran." });
+    }
+    if (grossAmount !== Number(order.total)) {
+      return res.status(400).json({ error: "gross_amount tidak sesuai dengan total pesanan." });
+    }
+    const paymentChannel = paymentPolicy.getSnapPaymentChannel(order.payment_method);
+    if (!paymentChannel) {
+      return res.status(400).json({ error: "Metode pembayaran pesanan tidak didukung oleh Midtrans Snap." });
+    }
+    const paymentLimitError = paymentPolicy.getSnapPaymentLimitError(order.payment_method, grossAmount);
+    if (paymentLimitError) {
+      return res.status(400).json({ error: paymentLimitError });
+    }
+    if (order.seller_midtrans_order_id || order.admin_midtrans_order_id) {
+      return res.status(409).json({ error: "Pesanan ini sudah memakai transaksi Midtrans dual-akun." });
+    }
+    if (!MIDTRANS_LEGACY_SERVER_KEY) {
+      if (paymentPolicy.allowSimulation()) {
+        return res.json({ mode: "simulation", token: null });
+      }
+      return res.status(503).json({ error: "Server key Midtrans belum dikonfigurasi." });
+    }
+
+    let midtransOrderId = order.midtrans_order_id || order.order_number;
+    let token = order.midtrans_token;
+    if (!token) {
+      let transactionPromise = midtransTransactionsInFlight.get(order.id);
+      if (!transactionPromise) {
+        transactionPromise = (async () => {
+          const current = await prisma.order.findUnique({
+            where: { id: order.id },
+            select: { midtrans_order_id: true, midtrans_token: true },
+          });
+          if (!current) throw new Error("Pesanan tidak ditemukan saat membuat transaksi Midtrans.");
+          if (current.midtrans_token) {
+            return {
+              order_id: current.midtrans_order_id || midtransOrderId,
+              token: current.midtrans_token,
+            };
+          }
+
+          const transactionOrderId = current.midtrans_order_id || midtransOrderId;
+          const response = await requestSnapTransaction({
+            serverKey: MIDTRANS_LEGACY_SERVER_KEY,
+            payload: {
+              transaction_details: {
+                order_id: transactionOrderId,
+                gross_amount: Number(order.total),
+              },
+              enabled_payments: [paymentChannel],
+              customer_details: customerDetailsFor(req),
+              callbacks: {
+                finish: `${SITE_URL}/pembayaran?order=${encodeURIComponent(order.id)}`,
+              },
+            },
+          });
+          await prisma.order.update({
+            where: { id: order.id },
+            data: {
+              payment_mode: "midtrans",
+              payment_status: "pending",
+              midtrans_order_id: transactionOrderId,
+              midtrans_token: response.token,
+              midtrans_redirect_url: response.redirect_url || null,
+              updated_at: new Date(),
+            },
+          });
+          return { order_id: transactionOrderId, token: response.token };
+        })();
+        midtransTransactionsInFlight.set(order.id, transactionPromise);
+      }
+
+      try {
+        const transaction = await transactionPromise;
+        midtransOrderId = transaction.order_id;
+        token = transaction.token;
+      } finally {
+        if (midtransTransactionsInFlight.get(order.id) === transactionPromise) {
+          midtransTransactionsInFlight.delete(order.id);
+        }
+      }
+    }
+
+    res.json({
+      mode: "midtrans",
+      token,
+      order_id: midtransOrderId,
+    });
+  } catch (error) {
+    console.error("Midtrans transaction creation failed", {
+      orderId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+    res.status(502).json({
+      error: error instanceof Error ? error.message : "Gagal membuat transaksi Midtrans.",
+    });
+  }
+});
+
 app.post("/api/payments/create", requireUser, async (req, res) => {
   try {
     const orderId = String(req.body?.order_id || "");
@@ -2110,14 +3435,18 @@ app.post("/api/payments/create", requireUser, async (req, res) => {
       return res.status(400).json({ error: "Pesanan ini sudah tidak menunggu pembayaran." });
     }
 
-    const midtransOrderId = order.midtrans_order_id || `${order.order_number}-${Date.now().toString().slice(-5)}`;
+    const split = computePaymentSplit(order, items);
+    if (split.total <= 0) {
+      return res.status(400).json({ error: "Total pesanan harus lebih dari Rp0." });
+    }
 
-    if (!MIDTRANS_SERVER_KEY) {
+    if (!MIDTRANS_SELLER_SERVER_KEY && !MIDTRANS_ADMIN_SERVER_KEY) {
       if (!paymentPolicy.allowSimulation()) {
         return res.status(503).json({
-          error: "Kredensial Midtrans produksi belum dikonfigurasi. Pembayaran tidak dijatuhkan ke simulasi.",
+          error: "Kredensial Midtrans belum dikonfigurasi. Pembayaran tidak dijalankan sebagai simulasi.",
         });
       }
+      const midtransOrderId = order.midtrans_order_id || `${order.order_number}-SIM`;
       await prisma.order.update({
         where: { id: order.id },
         data: {
@@ -2126,91 +3455,249 @@ app.post("/api/payments/create", requireUser, async (req, res) => {
           midtrans_order_id: midtransOrderId,
           midtrans_token: `SIM-${midtransOrderId}`,
           midtrans_redirect_url: `${SITE_URL}/pembayaran?order=${order.id}`,
+          seller_payment_amount: split.sellerAmount,
+          admin_payment_amount: split.adminAmount,
+          seller_payment_status: "pending",
+          admin_payment_status: "pending",
           updated_at: new Date(),
         },
       });
       return res.json({
         mode: "simulation",
-        token: `SIM-${midtransOrderId}`,
-        redirect_url: `${SITE_URL}/pembayaran?order=${order.id}`,
-        client_key: "",
+        split,
+        payments: [],
         message: "Kredensial Midtrans belum diatur. Pembayaran memakai simulasi sandbox lokal.",
       });
     }
 
-    const feeLines = [];
-    if (Number(order.shipping_fee || 0) > 0) {
-      feeLines.push({ id: "ongkir", price: Number(order.shipping_fee), quantity: 1, name: `Ongkir - ${order.shipping_region || order.shipping_zone || "Indonesia"}` });
-    }
-    if (Number(order.insurance_fee || 0) > 0) {
-      feeLines.push({ id: "asuransi", price: Number(order.insurance_fee), quantity: 1, name: "Asuransi pengiriman" });
-    }
-    if (Number(order.packing_fee || 0) > 0) {
-      feeLines.push({ id: "packing", price: Number(order.packing_fee), quantity: 1, name: `Packing ${order.packing_type}` });
+    if (!MIDTRANS_SELLER_SERVER_KEY || !MIDTRANS_ADMIN_SERVER_KEY) {
+      return res.status(503).json({
+        error: "Kedua server key Midtrans seller dan admin harus dikonfigurasi untuk pembayaran terpisah.",
+      });
     }
 
-    const payload = {
-      transaction_details: {
-        order_id: midtransOrderId,
-        gross_amount: Number(order.total || 0),
-      },
-      item_details: [
-        ...items.map((item, index) => ({
-          id: item.product_id || `item-${index + 1}`,
-          price: Number(item.price || 0),
-          quantity: Number(item.qty || 1),
-          name: String(item.product_name || "Produk").slice(0, 50),
-        })),
-        ...feeLines,
-      ],
-      customer_details: {
-        first_name: req.profile?.full_name || req.profile?.username || "Pembeli",
-        email: req.user.email || undefined,
-        phone: req.profile?.phone || undefined,
-      },
-      callbacks: {
-        finish: `${SITE_URL}/pembayaran/berhasil?order=${order.id}`,
-      },
-    };
+    const accountPayments = [
+      { role: "seller", amount: split.sellerAmount },
+      { role: "admin", amount: split.adminAmount },
+    ].filter(({ amount }) => amount > 0);
 
-    const response = await fetch(MIDTRANS_SNAP_BASE, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Basic ${Buffer.from(`${MIDTRANS_SERVER_KEY}:`).toString("base64")}`,
-      },
-      body: JSON.stringify(payload),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.token) {
-      return res.status(502).json({ error: data.error_messages?.join(", ") || "Gagal membuat transaksi Midtrans." });
+    const payments = [];
+    for (const { role, amount } of accountPayments) {
+      const statusField = role === "seller" ? "seller_payment_status" : "admin_payment_status";
+      const tokenField = role === "seller" ? "seller_midtrans_token" : "admin_midtrans_token";
+      const orderIdField = role === "seller" ? "seller_midtrans_order_id" : "admin_midtrans_order_id";
+      const redirectField =
+        role === "seller" ? "seller_midtrans_redirect_url" : "admin_midtrans_redirect_url";
+      const savedStatus = String(order[statusField] || "pending").toLowerCase();
+      const settled = ["settlement", "capture", "settled"].includes(savedStatus);
+      const failed = ["failed", "expired", "cancel"].includes(savedStatus);
+      let token = settled || failed ? null : order[tokenField];
+      let redirectUrl = settled || failed ? null : order[redirectField];
+
+      if (!settled && !failed && !token) {
+        const midtransOrderId = order[orderIdField] || `${order.order_number}-${role}`;
+        const payload = {
+          transaction_details: {
+            order_id: midtransOrderId,
+            gross_amount: amount,
+          },
+          item_details: midtransItemDetails(order, items, role, amount),
+          customer_details: customerDetailsFor(req),
+          callbacks: {
+            finish: `${SITE_URL}/pembayaran?order=${encodeURIComponent(order.id)}`,
+          },
+        };
+        const response = await requestSnapTransaction({
+          serverKey: MIDTRANS_ACCOUNTS[role].serverKey,
+          payload,
+        });
+        token = response.token;
+        redirectUrl = response.redirect_url || null;
+        await prisma.order.update({
+          where: { id: order.id },
+          data: {
+            payment_mode: "midtrans",
+            payment_status: "pending",
+            seller_payment_amount: split.sellerAmount,
+            admin_payment_amount: split.adminAmount,
+            [statusField]: "pending",
+            [orderIdField]: midtransOrderId,
+            [tokenField]: token,
+            [redirectField]: redirectUrl,
+            updated_at: new Date(),
+          },
+        });
+      }
+
+      payments.push({
+        role,
+        amount,
+        status: settled ? "settlement" : savedStatus,
+        token: token || null,
+        redirect_url: redirectUrl,
+      });
     }
 
-    await prisma.order.update({
-      where: { id: order.id },
-      data: {
-        payment_mode: "midtrans",
-        payment_status: "pending",
-        midtrans_order_id: midtransOrderId,
-        midtrans_token: data.token,
-        midtrans_redirect_url: data.redirect_url || null,
-        updated_at: new Date(),
-      },
-    });
-
-    res.json({
-      mode: "midtrans",
-      token: data.token,
-      redirect_url: data.redirect_url || null,
-      client_key: MIDTRANS_CLIENT_KEY,
-    });
+    res.json({ mode: "midtrans", payments });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
 });
 
-app.post("/api/payments/midtrans/notification", async (req, res) => {
+async function reconcileMidtransPayments() {
+  const now = new Date();
+  const staleBefore = new Date(now.getTime() - 5 * 60 * 1000);
+  const recentAfter = new Date(now.getTime() - 365 * 24 * 60 * 60 * 1000);
+  const orders = await prisma.order.findMany({
+    where: {
+      updated_at: { lt: staleBefore },
+      NOT: { payment_mode: "simulation" },
+      AND: [
+        {
+          OR: [
+            {
+              payment_mode: "midtrans",
+              OR: [
+                { seller_midtrans_order_id: { not: null } },
+                { admin_midtrans_order_id: { not: null } },
+              ],
+            },
+            { midtrans_order_id: { not: null } },
+          ],
+        },
+        {
+          OR: [
+            { status: "waiting_payment" },
+            {
+              status: {
+                in: [
+                  "paid",
+                  "processing",
+                  "ready_to_ship",
+                  "picked_up",
+                  "on_delivery",
+                  "delivered",
+                  "shipped",
+                  "completed",
+                  "cancelled",
+                ],
+              },
+              created_at: { gte: recentAfter },
+            },
+          ],
+        },
+      ],
+    },
+    orderBy: [{ updated_at: "asc" }, { created_at: "asc" }],
+    take: 100,
+  });
+
+  let updatedCount = 0;
+  let failedCount = 0;
+  for (const order of orders) {
+    try {
+      const updated =
+        order.seller_midtrans_order_id || order.admin_midtrans_order_id
+          ? await syncDualPaymentStatuses(order)
+          : await syncLegacyPaymentStatus(order);
+      if (
+        updated.payment_status !== order.payment_status ||
+        updated.seller_payment_status !== order.seller_payment_status ||
+        updated.admin_payment_status !== order.admin_payment_status ||
+        updated.status !== order.status
+      ) {
+        updatedCount += 1;
+      }
+      await prisma.order.update({
+        where: { id: order.id },
+        data: { updated_at: new Date() },
+      });
+    } catch (error) {
+      failedCount += 1;
+      console.error("Midtrans reconciliation failed", {
+        orderId: order.id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      try {
+        await prisma.order.update({
+          where: { id: order.id },
+          data: { updated_at: new Date() },
+        });
+      } catch (updateError) {
+        console.error("Could not schedule failed Midtrans order for retry", {
+          orderId: order.id,
+          error: updateError instanceof Error ? updateError.message : String(updateError),
+        });
+      }
+    }
+  }
+
+  return {
+    scanned: orders.length,
+    updated: updatedCount,
+    failed: failedCount,
+    checked_at: now.toISOString(),
+  };
+}
+
+app.post("/api/cron/reconcile-midtrans", async (req, res) => {
+  if (!CRON_SECRET) {
+    return res.status(503).json({ error: "CRON_SECRET belum dikonfigurasi." });
+  }
+  const authorization = String(req.get("authorization") || "");
+  const suppliedSecret = authorization.match(/^Bearer\s+(.+)$/i)?.[1] || "";
+  const expectedBuffer = Buffer.from(CRON_SECRET);
+  const suppliedBuffer = Buffer.from(suppliedSecret);
+  if (
+    expectedBuffer.length !== suppliedBuffer.length ||
+    !timingSafeEqual(expectedBuffer, suppliedBuffer)
+  ) {
+    return res.status(401).json({ error: "Kredensial cron tidak valid." });
+  }
+  if (!MIDTRANS_LEGACY_SERVER_KEY && (!MIDTRANS_SELLER_SERVER_KEY || !MIDTRANS_ADMIN_SERVER_KEY)) {
+    return res.status(503).json({ error: "Server key Midtrans belum dikonfigurasi." });
+  }
+
+  try {
+    res.json(await reconcileMidtransPayments());
+  } catch (error) {
+    console.error("Midtrans reconciliation batch failed", error);
+    res.status(500).json({ error: "Rekonsiliasi Midtrans gagal dijalankan." });
+  }
+});
+
+app.post("/api/payments/refresh", requireUser, async (req, res) => {
+  try {
+    const orderId = String(req.body?.order_id || "");
+    const { order, items } = await getOrderForUser(orderId, req);
+    if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+
+    if (order.seller_midtrans_order_id || order.admin_midtrans_order_id) {
+      if (
+        (order.seller_midtrans_order_id && !MIDTRANS_SELLER_SERVER_KEY) ||
+        (order.admin_midtrans_order_id && !MIDTRANS_ADMIN_SERVER_KEY)
+      ) {
+        return res.status(503).json({ error: "Server key Midtrans untuk memeriksa transaksi belum dikonfigurasi." });
+      }
+      const updated = await syncDualPaymentStatuses(order);
+      return res.json({ order: mapOrder(updated, items) });
+    }
+
+    if (order.midtrans_order_id) {
+      if (!MIDTRANS_LEGACY_SERVER_KEY) {
+        return res.status(503).json({ error: "Server key Midtrans untuk memeriksa transaksi belum dikonfigurasi." });
+      }
+      const updated = await syncLegacyPaymentStatus(order);
+      return res.json({ order: mapOrder(updated, items) });
+    }
+
+    res.json({ order: mapOrder(order, items) });
+  } catch (err) {
+    res.status(502).json({ error: err.message || "Gagal memeriksa status pembayaran Midtrans." });
+  }
+});
+
+const handleMidtransNotification = async (req, res) => {
   try {
     const notification = req.body || {};
     const {
@@ -2224,9 +3711,25 @@ app.post("/api/payments/midtrans/notification", async (req, res) => {
     } = notification;
 
     if (!notificationOrderId) return res.status(400).json({ error: "order_id wajib diisi." });
-    if (!MIDTRANS_SERVER_KEY) {
+
+    const [sellerOrder, adminOrder, legacyOrder] = await Promise.all([
+      prisma.order.findFirst({ where: { seller_midtrans_order_id: notificationOrderId } }),
+      prisma.order.findFirst({ where: { admin_midtrans_order_id: notificationOrderId } }),
+      prisma.order.findFirst({
+        where: {
+          OR: [{ midtrans_order_id: notificationOrderId }, { order_number: notificationOrderId }],
+        },
+      }),
+    ]);
+    const role = sellerOrder ? "seller" : adminOrder ? "admin" : null;
+    const order = sellerOrder || adminOrder || legacyOrder;
+    if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
+    const serverKey = role
+      ? MIDTRANS_ACCOUNTS[role].serverKey
+      : MIDTRANS_LEGACY_SERVER_KEY;
+    if (!serverKey) {
       return res
-        .status(403)
+        .status(503)
         .json({ error: "Webhook Midtrans memerlukan kredensial server yang terkonfigurasi." });
     }
     if (
@@ -2235,67 +3738,52 @@ app.post("/api/payments/midtrans/notification", async (req, res) => {
         statusCode,
         grossAmount,
         signatureKey,
-        serverKey: MIDTRANS_SERVER_KEY,
+        serverKey,
       })
     ) {
       return res.status(401).json({ error: "Signature Midtrans tidak valid." });
     }
 
-    const order = await prisma.order.findFirst({
-      where: {
-        OR: [{ midtrans_order_id: notificationOrderId }, { order_number: notificationOrderId }],
-      },
-    });
-    if (!order) return res.status(404).json({ error: "Pesanan tidak ditemukan." });
-    if (!paymentPolicy.amountsMatch(order.total, grossAmount)) {
+    const expectedAmount = role
+      ? role === "seller"
+        ? order.seller_payment_amount
+        : order.admin_payment_amount
+      : order.total;
+    if (!paymentPolicy.amountsMatch(expectedAmount, grossAmount)) {
       return res
         .status(400)
-        .json({ error: "Nominal notifikasi Midtrans tidak sesuai dengan total pesanan." });
+        .json({ error: "Nominal notifikasi Midtrans tidak sesuai dengan porsi pembayaran pesanan." });
     }
 
-    if (["capture", "settlement"].includes(transactionStatus) && fraudStatus !== "deny") {
-      const alreadySettled =
-        ["paid", "shipped", "completed"].includes(order.status) &&
-        ["settlement", "capture"].includes(String(order.payment_status || ""));
-      if (alreadySettled) return res.json({ ok: true, duplicate: true });
-
-      await markOrderPaid(order, {
-        paymentMode: "midtrans",
-        paymentStatus: transactionStatus,
-        midtransOrderId: notificationOrderId,
+    if (role) {
+      const updated = await applyDualPaymentStatus(order, role, transactionStatus, {
+        fraudStatus,
+        paymentType,
       });
-    } else if (["expire", "cancel", "deny", "failure"].includes(transactionStatus)) {
-      const cancelledAt = new Date();
-      const updated = await prisma.order.update({
-        where: { id: order.id },
-        data: {
-          payment_status: transactionStatus === "expire" ? "expired" : "failed",
-          ...(order.status === "waiting_payment" ? { status: "cancelled", cancelled_at: cancelledAt, cancel_reason: "Pembayaran tidak berhasil." } : {}),
-          updated_at: cancelledAt,
-        },
-      });
-      if (order.status === "waiting_payment") {
-        const stockRestored = await restoreStockForOrder(updated);
-        await ensureOrderTracking(stockRestored);
-        await syncPlatformLedger(stockRestored, "cancelled");
-      }
-    } else if (transactionStatus === "pending") {
-      await prisma.order.update({
-        where: { id: order.id },
-        data: {
-          payment_status: "pending",
-          payment_mode: "midtrans",
-          payment_method: paymentType || order.payment_method,
-          updated_at: new Date(),
-        },
+      return res.json({
+        ok: true,
+        payment_status: updated.payment_status,
+        order_status: updated.status,
       });
     }
 
-    res.json({ ok: true });
+    const updated = await applyLegacyMidtransStatus(order, transactionStatus, {
+      fraudStatus,
+      paymentType,
+      midtransOrderId: notificationOrderId,
+    });
+    res.json({
+      ok: true,
+      payment_status: updated.payment_status,
+      order_status: updated.status,
+    });
   } catch (err) {
     res.status(400).json({ error: err.message });
   }
-});
+};
+
+app.post("/api/payments/midtrans/notification", handleMidtransNotification);
+app.post("/api/midtrans-notification", handleMidtransNotification);
 
 /* ------------------------------------------------------------------ */
 /* Ulasan produk                                                       */
@@ -2440,11 +3928,12 @@ app.post("/api/reports", requireUser, requireRole("buyer", "admin"), async (req,
   }
 
   let sellerId = body.seller_id || null;
+  let productId = body.product_id || null;
   let productName = body.product_name || null;
   let productImage = body.product_image || null;
 
   if (body.product_id) {
-    const product = await prisma.product.findUnique({ where: { id: body.product_id } });
+    const product = await prisma.product.findUnique({ where: { id: productId } });
     if (product) {
       sellerId = sellerId || product.seller_id;
       productName = productName || product.name;
@@ -2463,7 +3952,7 @@ app.post("/api/reports", requireUser, requireRole("buyer", "admin"), async (req,
   try {
     const report = await prisma.report.create({
       data: {
-        product_id: body.product_id || null,
+        product_id: productId,
         seller_id: sellerId,
         reporter_id: req.user.id,
         product_name: productName || "Produk",

@@ -24,10 +24,10 @@ type TabId = "all" | "unpaid" | "need_ship" | "shipped" | "done" | "cancelled";
 const TAB_STATUS: Record<TabId, string[]> = {
   all: [],
   unpaid: ["waiting_payment"],
-  need_ship: ["paid"],
-  shipped: ["shipped"],
+  need_ship: ["paid", "processing"],
+  shipped: ["ready_to_ship", "picked_up", "on_delivery", "shipped"],
   done: ["completed"],
-  cancelled: ["cancelled"],
+  cancelled: ["cancelled", "delivery_failed"],
 };
 
 const TAB_LABEL: Record<TabId, string> = {
@@ -42,7 +42,13 @@ const TAB_LABEL: Record<TabId, string> = {
 const STATUS_LABEL: Record<string, string> = {
   waiting_payment: "seller.orderWaitingPayment",
   paid: "seller.orderNeedProcessing",
+  processing: "seller.orderNeedProcessing",
+  ready_to_ship: "seller.readyToShip",
+  picked_up: "shipment.pickedUp",
+  on_delivery: "shipment.onDelivery",
   shipped: "seller.shipped",
+  delivered: "shipment.delivered",
+  delivery_failed: "shipment.failed",
   completed: "admin.done",
   cancelled: "seller.cancelled",
 };
@@ -50,12 +56,17 @@ const STATUS_LABEL: Record<string, string> = {
 const STATUS_STYLE: Record<string, string> = {
   waiting_payment: "bg-[#FFF4E5] text-[#D97706]",
   paid: "bg-[#E8F0FE] text-[#2563EB]",
+  processing: "bg-[#E8F0FE] text-[#2563EB]",
+  ready_to_ship: "bg-[#EEF2FF] text-[#4F46E5]",
+  picked_up: "bg-[#FFF4E5] text-[#D97706]",
+  on_delivery: "bg-[#FFF4E5] text-[#D97706]",
   shipped: "bg-[#EEF2FF] text-[#4F46E5]",
+  delivered: "bg-[#E9F8EF] text-[#16A34A]",
+  delivery_failed: "bg-[#FDECEC] text-[#E11D48]",
   completed: "bg-[#E9F8EF] text-[#16A34A]",
   cancelled: "bg-[#EEF1F6] text-seller-muted",
 };
 
-const COURIERS = ["JNE Reguler", "J&T Express", "SiCepat REG", "AnterAja", "GoSend Same Day"];
 const ETA_KEYS = ["seller.etaToday", "seller.etaFast", "seller.etaDays", "seller.etaSlow"];
 
 const PAGE_SIZE = 5;
@@ -93,7 +104,7 @@ function ShipModal({
   onConfirm: (payload: Record<string, unknown>) => void;
 }) {
   const { t, language } = useLanguage();
-  const isUpdate = order.status === "shipped";
+  const isUpdate = order.status === "ready_to_ship" || order.status === "shipped";
   const items = useMemo(
     () => (order.items || []).filter((i) => i.product_id || i.product_name),
     [order.items]
@@ -102,15 +113,13 @@ function ShipModal({
     (i) => typeof i.product_stock === "number" && i.product_stock < i.qty
   );
 
-  const [courier, setCourier] = useState(order.courier && COURIERS.includes(order.courier) ? order.courier : COURIERS[0]);
   const [tracking, setTracking] = useState(order.tracking_number || "");
   const [deadline, setDeadline] = useState(toDateInput(order.shipping_deadline) || defaultDeadline());
   const [eta, setEta] = useState(order.shipping_eta || t("seller.etaDays"));
 
   const submit = () => {
     onConfirm({
-      status: "shipped",
-      courier,
+      status: "ready_to_ship",
       tracking_number: tracking.trim(),
       shipping_deadline: deadline ? new Date(deadline + "T09:00:00").toISOString() : null,
       shipping_eta: eta,
@@ -171,17 +180,12 @@ function ShipModal({
           <section className="grid gap-4 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1.5 block text-sm font-semibold text-seller-ink">{t("seller.shippingMethod")}</span>
-              <select
-                value={courier}
-                onChange={(e) => setCourier(e.target.value)}
-                className="h-11 w-full rounded-xl border border-[#E4E8F1] bg-white px-3 text-sm text-seller-ink outline-none focus:border-seller-navy"
-              >
-                {COURIERS.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <div className="flex h-11 w-full items-center rounded-xl border border-[#E4E8F1] bg-[#F8FAFC] px-3 text-sm text-seller-ink">
+                {order.courier || "-"}
+              </div>
+              <p className="mt-1 text-[11px] text-seller-muted">
+                {language === "id" ? "Kurir dipilih pembeli dan tidak dapat diubah seller." : "Courier is selected by buyer and cannot be changed by seller."}
+              </p>
             </label>
             <label className="block">
               <span className="mb-1.5 block text-sm font-semibold text-seller-ink">{t("seller.trackingNumber")}</span>
@@ -236,6 +240,8 @@ function ShipModal({
     </div>
   );
 }
+
+const SEEN_TERMINAL_KEY = "seller_seen_terminal_orders_v1";
 
 function CancelModal({
   order,
@@ -308,6 +314,7 @@ export default function Orders() {
   const [cancelTarget, setCancelTarget] = useState<OrderRecord | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [toast, setToast] = useState<{ kind: "ok" | "err"; msg: string } | null>(null);
+  const [seenTerminal, setSeenTerminal] = useState<Record<string, true>>({});
 
   const locale = language === "id" ? "id-ID" : "en-US";
 
@@ -334,6 +341,17 @@ export default function Orders() {
   }, [load]);
 
   useEffect(() => {
+    try {
+      const raw = localStorage.getItem(SEEN_TERMINAL_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") setSeenTerminal(parsed as Record<string, true>);
+    } catch {
+      // ignore broken localStorage
+    }
+  }, []);
+
+  useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(null), 3000);
     return () => clearTimeout(timer);
@@ -343,16 +361,49 @@ export default function Orders() {
     setPage(1);
   }, [activeTab, query, courierFilter, sortNewest]);
 
+  const isTerminalStatus = useCallback((status: string) => status === "completed" || status === "cancelled", []);
+
+  useEffect(() => {
+    if (activeTab !== "done" && activeTab !== "cancelled") return;
+    const ids = (orders || [])
+      .filter((o) => TAB_STATUS[activeTab].includes(o.status))
+      .map((o) => o.id)
+      .filter(Boolean);
+    if (!ids.length) return;
+    setSeenTerminal((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      ids.forEach((id) => {
+        if (!next[id]) {
+          next[id] = true;
+          changed = true;
+        }
+      });
+      if (changed) {
+        try {
+          localStorage.setItem(SEEN_TERMINAL_KEY, JSON.stringify(next));
+        } catch {
+          // ignore quota/storage errors
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeTab, orders]);
+
   const counts = useMemo(() => {
     const c: Record<TabId, number> = { all: 0, unpaid: 0, need_ship: 0, shipped: 0, done: 0, cancelled: 0 };
     (orders || []).forEach((o) => {
       c.all += 1;
       (Object.keys(TAB_STATUS) as TabId[]).forEach((tab) => {
-        if (tab !== "all" && TAB_STATUS[tab].includes(o.status)) c[tab] += 1;
+        if (tab === "all") return;
+        if (!TAB_STATUS[tab].includes(o.status)) return;
+        // Selesai/Dibatalkan: badge hanya untuk yang belum dilihat.
+        if ((tab === "done" || tab === "cancelled") && seenTerminal[o.id]) return;
+        c[tab] += 1;
       });
     });
     return c;
-  }, [orders]);
+  }, [orders, seenTerminal]);
 
   const courierOptions = useMemo(() => {
     const set = new Set<string>();
@@ -513,7 +564,14 @@ export default function Orders() {
               <div className="flex flex-col gap-4">
                 {paged.map((o) => {
                   const itemCount = (o.items || []).reduce((sum, i) => sum + i.qty, 0);
-                  const canProcess = o.status === "waiting_payment" || o.status === "paid";
+                  const canShip =
+                    o.status === "paid" ||
+                    o.status === "processing" ||
+                    o.status === "ready_to_ship" ||
+                    o.status === "shipped";
+                  const canCancel =
+                    o.status === "waiting_payment" || o.status === "paid" || o.status === "processing";
+                  const shippingInProgress = ["picked_up", "on_delivery", "delivered"].includes(o.status);
                   const addr = o.shipping_address;
                   return (
                     <div key={o.id} className="rounded-xl border border-[#E8ECF3] p-5 shadow-sm">
@@ -580,11 +638,22 @@ export default function Orders() {
                               {o.shipping_eta ? ` (${o.shipping_eta})` : ""}
                             </p>
                           ) : null}
-                          {o.status === "shipped" && o.shipped_at ? (
+                          {o.status === "ready_to_ship" && o.shipping_deadline ? (
+                            <p className="text-xs text-seller-muted">
+                              {t("seller.deadline")}: {toDateInput(o.shipping_deadline)}
+                              {o.shipping_eta ? ` (${o.shipping_eta})` : ""}
+                            </p>
+                          ) : null}
+                          {["shipped", "picked_up", "on_delivery", "delivered"].includes(o.status) && o.shipped_at ? (
                             <p className="text-xs text-seller-muted">{t("seller.shippedOn", { date: formatDate(o.shipped_at) })}</p>
                           ) : null}
-                          {o.status === "shipped" ? (
+                          {["shipped", "picked_up", "on_delivery", "delivered"].includes(o.status) ? (
                             <p className="text-xs font-medium text-[#D97706]">{t("seller.awaitingBuyerConfirm")}</p>
+                          ) : null}
+                          {o.status === "delivery_failed" ? (
+                            <p className="text-xs font-medium text-[#E11D48]">
+                              Pengiriman gagal. Menunggu tindak lanjut kurir/admin.
+                            </p>
                           ) : null}
                           {o.status === "cancelled" && o.cancel_reason ? (
                             <p className="text-xs text-[#E11D48]">{t("seller.cancelReasonShown", { reason: o.cancel_reason })}</p>
@@ -597,37 +666,33 @@ export default function Orders() {
                             <p className="text-base font-bold text-seller-ink">{formatRupiah(o.total)}</p>
                           </div>
                           <div className="flex flex-wrap justify-end gap-2">
-                            {canProcess && (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busyId === o.id}
-                                  onClick={() => setShipTarget(o)}
-                                  className="flex items-center gap-1.5 rounded-lg bg-seller-navy px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-                                >
-                                  {busyId === o.id && <Loader2 size={14} className="animate-spin" />}
-                                  {t("seller.processAndShip")}
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busyId === o.id}
-                                  onClick={() => setCancelTarget(o)}
-                                  className="rounded-lg border border-[#E4E8F1] px-4 py-2 text-sm font-semibold text-[#E11D48] disabled:opacity-50"
-                                >
-                                  {t("seller.cancelOrder")}
-                                </button>
-                              </>
-                            )}
-
-                            {o.status === "shipped" && (
+                            {canShip && (
                               <button
                                 type="button"
                                 disabled={busyId === o.id}
                                 onClick={() => setShipTarget(o)}
-                                className="rounded-lg border border-[#E4E8F1] px-4 py-2 text-sm font-semibold text-seller-ink disabled:opacity-50"
+                                className="flex items-center gap-1.5 rounded-lg bg-seller-navy px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
                               >
-                                {t("seller.updateShipping")}
+                                {busyId === o.id && <Loader2 size={14} className="animate-spin" />}
+                                {o.status === "ready_to_ship" || o.status === "shipped"
+                                  ? t("seller.updateShipping")
+                                  : t("seller.readyToShip")}
                               </button>
+                            )}
+                            {canCancel && (
+                              <button
+                                type="button"
+                                disabled={busyId === o.id}
+                                onClick={() => setCancelTarget(o)}
+                                className="rounded-lg border border-[#E4E8F1] px-4 py-2 text-sm font-semibold text-[#E11D48] disabled:opacity-50"
+                              >
+                                {t("seller.cancelOrder")}
+                              </button>
+                            )}
+                            {shippingInProgress && (
+                              <p className="max-w-[190px] text-right text-xs text-seller-muted">
+                                Status pengiriman dikelola oleh kurir.
+                              </p>
                             )}
                           </div>
                         </div>

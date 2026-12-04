@@ -16,6 +16,11 @@ export type FlashSaleProductRecord = {
   description: string | null;
   is_flash_sale: boolean;
   flash_sale_quota: number;
+  flash_sale_price?: number | null;
+  flash_sale_limit_per_buyer?: number | null;
+  flash_sale_starts_at?: string | null;
+  flash_sale_ends_at?: string | null;
+  flash_sale_enabled?: boolean;
   flash_sale_sold: number;
   flash_sale_remaining: number;
 };
@@ -50,12 +55,20 @@ function loadFlashSale() {
 
 export function refreshFlashSale() {
   cached = null;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("elektromart-flash-sale-updated"));
 }
 
 export function flashRecordToProduct(record: FlashSaleProductRecord): Product {
+  const regularPrice = Number(record.price) || 0;
+  const salePrice = Number(record.flash_sale_price) || regularPrice;
   return {
     ...recordToProduct(record as Parameters<typeof recordToProduct>[0]),
     badge: "FLASH SALE",
+    price: salePrice,
+    originalPrice: salePrice < regularPrice ? regularPrice : undefined,
+    discountPercent: salePrice < regularPrice
+      ? Math.round((1 - salePrice / regularPrice) * 100)
+      : undefined,
     sold: record.flash_sale_sold,
     soldOf: record.flash_sale_quota,
   };
@@ -68,14 +81,20 @@ export function useFlashSale(): FlashSaleResponse & { loading: boolean } {
 
   useEffect(() => {
     let active = true;
-    void loadFlashSale().then((result) => {
-      if (active) {
-        setData(result);
-        setLoading(false);
-      }
-    });
+    const update = () => {
+      setLoading(true);
+      void loadFlashSale().then((result) => {
+        if (active) {
+          setData(result);
+          setLoading(false);
+        }
+      });
+    };
+    update();
+    window.addEventListener("elektromart-flash-sale-updated", update);
     return () => {
       active = false;
+      window.removeEventListener("elektromart-flash-sale-updated", update);
     };
   }, []);
 

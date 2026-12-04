@@ -633,7 +633,6 @@ export default function Finance() {
               </a>
             </div>
 
-            <Wallet size={140} className="pointer-events-none absolute -bottom-6 -right-4 text-white/10" />
           </div>
 
           <div className="flex flex-col gap-4">

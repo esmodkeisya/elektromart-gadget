@@ -60,7 +60,6 @@ export default function StockTopUpModal({
             </span>
             <div>
               <h2 className="text-lg font-bold text-seller-ink">{t("seller.stockTopUp")}</h2>
-              <p className="mt-0.5 text-xs text-seller-muted">{t("seller.stockTopUpDesc")}</p>
             </div>
           </div>
           <button type="button" onClick={onClose} aria-label={t("seller.close")} className="text-seller-muted hover:text-seller-ink">

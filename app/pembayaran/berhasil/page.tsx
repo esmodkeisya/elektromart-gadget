@@ -29,9 +29,9 @@ export default function PaymentSuccessPage() {
   const router = useRouter();
   const { t } = useLanguage();
   const { checkoutDetail, hydrated } = useCart();
-  const [countdown, setCountdown] = useState(10);
   const [note, setNote] = useState("");
   const [paymentState, setPaymentState] = useState<"checking" | "paid" | "pending" | "unknown">("checking");
+  const [paymentVerificationError, setPaymentVerificationError] = useState("");
 
   useEffect(() => {
     refreshLiveProducts();
@@ -42,47 +42,62 @@ export default function PaymentSuccessPage() {
     }
 
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     async function verifyPayment() {
+      setPaymentState("checking");
+      setPaymentVerificationError("");
       const orderDbId = checkoutDetail?.orderDbId;
       if (!orderDbId) {
         setPaymentState("unknown");
         return;
       }
+      let statusCheckError = "";
       try {
-        const payload = await api<{
-          order?: { payment_status?: string; status?: string };
-        }>(`/api/orders/${encodeURIComponent(orderDbId)}/tracking`);
-        if (cancelled) return;
-        const order = payload.order;
-        const paidStatuses = ["paid", "settlement", "capture", "processed", "shipped", "completed"];
-        const isPaid =
-          Boolean(order?.payment_status && ["paid", "settlement", "capture"].includes(order.payment_status)) ||
-          Boolean(order?.status && paidStatuses.includes(order.status));
-        setPaymentState(isPaid ? "paid" : "pending");
-      } catch {
-        if (!cancelled) setPaymentState("unknown");
+        await api("/api/payments/refresh", {
+          method: "POST",
+          body: JSON.stringify({ order_id: orderDbId }),
+        });
+      } catch (error) {
+        statusCheckError = error instanceof Error ? error.message : "";
       }
+      const checkStoredStatus = async () => {
+        try {
+          const payload = await api<{
+            order?: { payment_status?: string; status?: string };
+          }>(`/api/orders/${encodeURIComponent(orderDbId)}/tracking`);
+          if (cancelled) return;
+          const order = payload.order;
+          const paidStatuses = ["paid", "settlement", "capture", "processed", "shipped", "completed"];
+          const isPaid =
+            Boolean(order?.payment_status && ["paid", "settlement", "capture"].includes(order.payment_status.toLowerCase())) ||
+            Boolean(order?.status && paidStatuses.includes(order.status.toLowerCase()));
+          setPaymentState(isPaid ? "paid" : statusCheckError ? "unknown" : "pending");
+          if (isPaid) return;
+          if (!isPaid && statusCheckError) setPaymentVerificationError(statusCheckError);
+        } catch (error) {
+          if (cancelled) return;
+          setPaymentState("unknown");
+          setPaymentVerificationError(
+            statusCheckError || (error instanceof Error ? error.message : "")
+          );
+        }
+        if (!cancelled) timer = setTimeout(() => void checkStoredStatus(), 5000);
+      };
+      if (!cancelled) void checkStoredStatus();
     }
     void verifyPayment();
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
     };
   }, [checkoutDetail, hydrated]);
 
   useEffect(() => {
-    if (paymentState !== "paid") return;
-    const timer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          router.push("/beranda");
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [paymentState, router]);
+    const orderId = checkoutDetail?.orderDbId;
+    if (paymentState === "paid" && orderId) {
+      router.replace(`/pembayaran?order=${encodeURIComponent(orderId)}`);
+    }
+  }, [paymentState, checkoutDetail?.orderDbId, router]);
 
   useEffect(() => {
     const approved = [t("success.note1"), t("success.note2"), t("success.note3")];
@@ -153,9 +168,14 @@ export default function PaymentSuccessPage() {
         ) : null}
         {paymentState === "unknown" ? (
           <div className="mx-auto mt-5 max-w-lg rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600">
-            Status pembayaran belum dapat diverifikasi. Cek status pesanan melalui halaman lacak pesanan.
-            <Link className="mt-2 block font-semibold text-brand-orange underline" href={`/lacak/${detail.orderDbId || detail.orderId}`}>
-              Lacak pesanan
+            Status pembayaran masih diproses dan akan diperbarui otomatis. Pembayaran yang sudah
+            berhasil tetap tercatat, jadi kamu tidak perlu membayar ulang. Coba periksa lagi
+            beberapa saat lagi atau buka halaman pesanan.
+            <Link
+              className="mt-2 block font-semibold text-brand-orange underline"
+              href={`/pembayaran?order=${encodeURIComponent(detail.orderDbId || detail.orderId)}`}
+            >
+              Periksa status pembayaran
             </Link>
           </div>
         ) : null}
@@ -298,12 +318,6 @@ export default function PaymentSuccessPage() {
             {t("success.continueShop")} <ChevronRight className="h-4 w-4" />
           </Link>
         </div>
-        {paymentState === "paid" ? (
-          <p className="mt-3 flex items-center justify-center gap-1.5 text-xs text-slate-400">
-            <Clock className="h-3.5 w-3.5" />
-            {t("success.redirectTo")} {countdown} {t("success.seconds")}…
-          </p>
-        ) : null}
       </div>
 
       <div className="mt-10">

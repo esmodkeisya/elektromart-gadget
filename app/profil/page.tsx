@@ -36,7 +36,7 @@ import {
 } from "lucide-react";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
-import { localAuth } from "@/lib/localAuth";
+import { localAuth, notifyProfileUpdated } from "@/lib/localAuth";
 import { api, PROVINCES, type OrderItemRecord, type OrderRecord, type ReviewMedia, type ShippingAddress } from "@/lib/api";
 import { useLanguage } from "@/lib/i18n";
 
@@ -103,7 +103,13 @@ type RegisteringBank = {
 const STATUS_STYLES: Record<string, { labelKey: string; cls: string }> = {
   waiting_payment: { labelKey: "profile.orderWaitingPayment", cls: "bg-[#FDECEC] text-[#E11D48]" },
   paid: { labelKey: "profile.orderPreparing", cls: "bg-[#E8F0FE] text-[#2563EB]" },
+  processing: { labelKey: "profile.orderPreparing", cls: "bg-[#E8F0FE] text-[#2563EB]" },
+  ready_to_ship: { labelKey: "seller.readyToShip", cls: "bg-[#EEF2FF] text-[#4F46E5]" },
   shipped: { labelKey: "profile.orderShipped", cls: "bg-[#FFF4E5] text-[#D97706]" },
+  picked_up: { labelKey: "shipment.pickedUp", cls: "bg-[#FFF4E5] text-[#D97706]" },
+  on_delivery: { labelKey: "shipment.onDelivery", cls: "bg-[#FFF4E5] text-[#D97706]" },
+  delivered: { labelKey: "shipment.delivered", cls: "bg-[#E9F8EF] text-[#16A34A]" },
+  delivery_failed: { labelKey: "shipment.failed", cls: "bg-[#FDECEC] text-[#E11D48]" },
   completed: { labelKey: "profile.orderCompleted", cls: "bg-[#E9F8EF] text-[#16A34A]" },
   cancelled: { labelKey: "profile.orderCancelled", cls: "bg-[#EEF1F6] text-slate-500" },
 };
@@ -381,7 +387,7 @@ export default function BuyerProfilPage() {
     setMessage("");
     setError("");
     try {
-      await api("/api/profile", {
+      const saved = await api<{ profile: { full_name: string | null; avatar_url: string | null } }>("/api/profile", {
         method: "PATCH",
         body: JSON.stringify({
           username: username.trim(),
@@ -392,6 +398,7 @@ export default function BuyerProfilPage() {
           gender: profile.gender || null,
         }),
       });
+      notifyProfileUpdated(saved.profile);
       if (email.trim()) {
         const { error: emailError } = await localAuth.auth.updateUser({ email: email.trim() });
         if (emailError) throw emailError;
@@ -430,8 +437,12 @@ export default function BuyerProfilPage() {
 
     const { data } = localAuth.storage.from("avatars").getPublicUrl(path);
     try {
-      await api("/api/profile", { method: "PATCH", body: JSON.stringify({ avatar_url: data.publicUrl }) });
-      setProfile((current) => ({ ...current, avatar_url: data.publicUrl }));
+      const saved = await api<{ profile: { full_name: string | null; avatar_url: string | null } }>("/api/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ avatar_url: data.publicUrl }),
+      });
+      notifyProfileUpdated(saved.profile);
+      setProfile((current) => ({ ...current, avatar_url: saved.profile.avatar_url }));
       setMessage(t("admin.photoUpdated"));
     } catch (err) {
       setError(err instanceof Error ? err.message : t("admin.profileSaveFailed"));
@@ -445,7 +456,11 @@ export default function BuyerProfilPage() {
     if (!userData.user) return;
     setUploading(true);
     try {
-      await api("/api/profile", { method: "PATCH", body: JSON.stringify({ avatar_url: null }) });
+      const saved = await api<{ profile: { full_name: string | null; avatar_url: string | null } }>("/api/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ avatar_url: null }),
+      });
+      notifyProfileUpdated(saved.profile);
       setProfile((current) => ({ ...current, avatar_url: null }));
       setMessage(t("admin.photoDeleted"));
     } catch (err) {
@@ -652,18 +667,24 @@ export default function BuyerProfilPage() {
   }, [accounts, t, accountBank]);
 
   const orderTabs = [
-    { id: "", label: t("profile.all") },
-    { id: "waiting_payment", label: t("profile.orderWaitingPayment") },
-    { id: "paid", label: t("profile.orderPreparing") },
-    { id: "shipped", label: t("profile.orderShipped") },
-    { id: "completed", label: t("profile.orderCompleted") },
-    { id: "cancelled", label: t("profile.orderCancelled") },
+    { id: "", label: t("profile.all"), statuses: [] as string[] },
+    { id: "waiting_payment", label: t("profile.orderWaitingPayment"), statuses: ["waiting_payment"] },
+    { id: "paid", label: t("profile.orderPreparing"), statuses: ["paid", "processing"] },
+    {
+      id: "shipped",
+      label: t("profile.orderShipped"),
+      statuses: ["ready_to_ship", "shipped", "picked_up", "on_delivery", "delivered"],
+    },
+    { id: "completed", label: t("profile.orderCompleted"), statuses: ["completed"] },
+    { id: "cancelled", label: t("profile.orderCancelled"), statuses: ["cancelled", "delivery_failed"] },
   ];
 
   const visibleOrders = useMemo(() => {
     if (!orderFilter) return orders;
-    return orders.filter((o) => o.status === orderFilter);
-  }, [orders, orderFilter]);
+    const tab = orderTabs.find((item) => item.id === orderFilter);
+    if (!tab) return orders;
+    return orders.filter((o) => tab.statuses.includes(o.status));
+  }, [orders, orderFilter, orderTabs]);
 
   const sectionTitle: Record<Section, string> = {
     profil: t("profile.myProfile"),
@@ -1013,7 +1034,10 @@ export default function BuyerProfilPage() {
 
                   <div className="flex items-center gap-2 overflow-x-auto border-b border-slate-100">
                     {orderTabs.map((tabItem) => {
-                      const count = tabItem.id === "" ? orders.length : orders.filter((o) => o.status === tabItem.id).length;
+                      const count =
+                        tabItem.id === ""
+                          ? orders.length
+                          : orders.filter((o) => tabItem.statuses.includes(o.status)).length;
                       return (
                         <button
                           key={tabItem.id}
@@ -1088,7 +1112,7 @@ export default function BuyerProfilPage() {
                                       {t("profile.giveReview")}
                                     </button>
                                   )
-                                ) : order.status === "shipped" ? (
+                                ) : ["ready_to_ship", "shipped", "picked_up", "on_delivery", "delivered"].includes(order.status) ? (
                                   <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-slate-400">
                                     <Lock className="h-3 w-3" />
                                     {t("profile.reviewUnlockHint")}
@@ -1120,11 +1144,28 @@ export default function BuyerProfilPage() {
                           </Link>
                         </div>
 
-                        {order.status === "shipped" ? (
+                        {["picked_up", "on_delivery"].includes(order.status) ? (
+                          <p className="mt-3 flex items-center gap-1.5 border-t border-slate-100 pt-3 text-xs font-medium text-[#D97706]">
+                            <Truck className="h-3.5 w-3.5" /> Paket sedang dalam perjalanan ke alamat Anda.
+                          </p>
+                        ) : null}
+
+                        {order.status === "delivery_failed" ? (
+                          <p className="mt-3 border-t border-slate-100 pt-3 text-xs font-medium text-[#E11D48]">
+                            Pengiriman gagal. Silakan hubungi penjual atau admin untuk tindak lanjut.
+                          </p>
+                        ) : null}
+
+                        {["shipped", "delivered"].includes(order.status) ? (
                           <div className="mt-3 flex flex-col items-end gap-2 border-t border-slate-100 pt-3">
                             {order.tracking_number ? (
                               <p className="w-full text-xs text-slate-500">
                                 {t("seller.trackingNumber")}: <span className="font-medium text-navy-900">{order.tracking_number}</span>
+                              </p>
+                            ) : null}
+                            {order.status === "delivered" ? (
+                              <p className="w-full text-xs font-medium text-[#16A34A]">
+                                Paket sudah sampai. Konfirmasi penerimaan untuk menyelesaikan pesanan.
                               </p>
                             ) : null}
                             <button

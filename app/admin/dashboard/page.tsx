@@ -6,8 +6,11 @@ import { useEffect, useState } from "react";
 import {
   LayoutGrid,
   Tags,
+  Layers,
   Store,
   Users,
+  Truck,
+  ClipboardList,
   Wallet,
   Settings,
   Home,
@@ -553,9 +556,11 @@ export default function DashboardPage() {
 
   const navItems = [
     { href: "/admin/dashboard", label: t("dashboard"), icon: LayoutGrid },
-    { href: "/admin/kategori", label: t("admin.manageCategories"), icon: Tags },
+    { href: "/admin/kategori", label: t("admin.manageCategories"), icon: Layers },
     { href: "/admin/seller", label: t("admin.manageSellers"), icon: Store },
     { href: "/admin/buyer", label: t("admin.manageBuyers"), icon: Users },
+    { href: "/admin/couriers", label: "Kelola Kurir", icon: Truck },
+    { href: "/admin/orders", label: "Daftar Pesanan", icon: ClipboardList },
     { href: "/admin/keuangan", label: t("admin.financeBalance"), icon: Wallet },
     { href: "/admin/pengaturan", label: t("admin.platformSettings"), icon: Settings },
   ];
@@ -563,10 +568,10 @@ export default function DashboardPage() {
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50 font-sans text-slate-800">
       {/* Sidebar */}
-      <aside className="flex w-64 flex-shrink-0 flex-col bg-[#0a1633] px-4 py-6">
-        <div className="mb-10 px-2">
-          <h1 className="text-lg font-bold text-white">ElektroMart</h1>
-          <p className="mt-1 text-xs text-slate-400">{t("admin.adminDashboard")}</p>
+      <aside className="flex w-[248px] shrink-0 flex-col bg-admin-navy px-4 py-6 text-white">
+        <div className="mb-10 px-3">
+          <h1 className="text-[20px] font-bold leading-tight tracking-tight">ElektroMart</h1>
+          <p className="mt-1 text-[12px] font-medium text-white/55">{t("admin.adminDashboard")}</p>
         </div>
         <nav className="flex-1 space-y-1">
           {navItems.map((item) => {
@@ -575,13 +580,13 @@ export default function DashboardPage() {
               <Link
                 key={item.label}
                 href={item.href}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition-colors ${
+                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-[14px] font-medium transition-colors ${
                   active
-                    ? "bg-amber-800 text-white"
-                    : "text-slate-300 hover:bg-white/5"
+                    ? "bg-admin-accent text-white"
+                    : "text-white/75 hover:bg-white/10 hover:text-white"
                 }`}
               >
-                <item.icon className="h-4 w-4" />
+                <item.icon className="h-[18px] w-[18px]" strokeWidth={1.8} />
                 <span>{item.label}</span>
               </Link>
             );
@@ -589,9 +594,9 @@ export default function DashboardPage() {
         </nav>
         <Link
           href="/beranda"
-          className="mt-6 flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm text-slate-400 hover:bg-white/5"
+          className="mt-auto flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium text-white/75 hover:bg-white/10 hover:text-white"
         >
-          <Home className="h-4 w-4" /> {t("admin.backHome")}
+          <Home className="h-[18px] w-[18px]" strokeWidth={1.8} /> {t("admin.backHome")}
         </Link>
       </aside>
 

@@ -1,26 +1,22 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Script from "next/script";
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronRight,
   Clock,
-  Copy,
-  Check,
   CreditCard,
   ExternalLink,
   FlaskConical,
   HelpCircle,
-  Landmark,
   Loader2,
   RefreshCw,
   ShieldCheck,
-  Smartphone,
-  QrCode,
   Truck,
   XCircle,
   Tag,
@@ -34,25 +30,15 @@ import { useLanguage } from "@/lib/i18n";
 import { refreshLiveProducts } from "@/hooks/useLiveProducts";
 import ShippingBreakdownPanel from "@/components/checkout/ShippingBreakdown";
 
-type Translate = (key: string, vars?: Record<string, string | number>) => string;
-
-type PaymentInfo = {
-  mode: "midtrans" | "simulation";
-  token: string;
-  redirect_url?: string | null;
-  client_key?: string;
-  message?: string;
-};
-
 declare global {
   interface Window {
     snap?: {
       pay: (
         token: string,
-        options?: {
-          onSuccess?: (result: unknown) => void;
-          onPending?: (result: unknown) => void;
-          onError?: (result: unknown) => void;
+        callbacks: {
+          onSuccess: (result: Record<string, unknown>) => void;
+          onPending: (result: Record<string, unknown>) => void;
+          onError: (result: Record<string, unknown>) => void;
           onClose?: () => void;
         }
       ) => void;
@@ -60,77 +46,20 @@ declare global {
   }
 }
 
-function loadSnapScript(clientKey: string): Promise<void> {
-  if (typeof window === "undefined") return Promise.resolve();
-  if (window.snap) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const existing = document.querySelector<HTMLScriptElement>('script[data-midtrans-snap="true"]');
-    if (existing) {
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () => reject(new Error("Gagal memuat Midtrans Snap.")));
-      return;
-    }
-    const script = document.createElement("script");
-    script.src = "https://app.sandbox.midtrans.com/snap/snap.js";
-    script.async = true;
-    script.dataset.midtransSnap = "true";
-    if (clientKey) script.setAttribute("data-client-key", clientKey);
-    script.onload = () => resolve();
-    script.onerror = () => reject(new Error("Gagal memuat Midtrans Snap."));
-    document.body.appendChild(script);
-  });
-}
+type PaymentLeg = {
+  role: "seller" | "admin";
+  amount: number;
+  status: string;
+  token?: string | null;
+  redirect_url?: string | null;
+};
 
-function vaNumber(orderId: string) {
-  const digits = orderId.replace(/\D/g, "");
-  return "89508" + (digits + "3791").slice(-11);
-}
-
-function fromLast7(orderId: string) {
-  return orderId.replace(/\D/g, "").slice(-7);
-}
-
-function paymentCode(orderId: string, method: string) {
-  const base = fromLast7(orderId);
-  if (method === "QRIS") return "EM-" + base + "-QRIS";
-  return "EM-" + base;
-}
-
-function bankPrefix(method: string) {
-  switch (method) {
-    case "BCA Virtual Account":
-      return "BCA";
-    case "BNI Virtual Account":
-      return "BNI";
-    case "BRI Virtual Account":
-      return "BRI";
-    case "Mandiri Virtual Account":
-      return "Mandiri";
-    default:
-      return "Bank";
-  }
-}
-
-function paymentLogo(method: string) {
-  switch (method) {
-    case "BCA Virtual Account":
-      return "/logos/bca.svg";
-    case "BNI Virtual Account":
-      return "/logos/bni.svg";
-    case "BRI Virtual Account":
-      return "/logos/bri.svg";
-    case "Mandiri Virtual Account":
-      return "/logos/mandiri.svg";
-    case "DANA":
-      return "/logos/dana.svg";
-    case "GoPay":
-      return "/logos/gopay.png";
-    case "OVO":
-      return "/logos/ovo.svg";
-    default:
-      return "/logos/qris.svg";
-  }
-}
+type PaymentInfo = {
+  mode: "midtrans" | "simulation";
+  split?: { total: number; sellerAmount: number; adminAmount: number };
+  payments: PaymentLeg[];
+  message?: string;
+};
 
 const PAYMENT_GROUPS = ["bank", "ewallet", "qris"] as const;
 type PaymentGroup = (typeof PAYMENT_GROUPS)[number];
@@ -181,111 +110,15 @@ function detailFromOrder(order: OrderRecord): CheckoutDetail {
   };
 }
 
-function QrSvg({ seed, className }: { seed: string; className?: string }) {
-  const cells = useMemo(() => {
-    const out: boolean[][] = [];
-    let h = 0;
-    const hash = (i: number, j: number) => {
-      let x = seed.charCodeAt(i % seed.length) * 31 + seed.charCodeAt(j % seed.length) * 17;
-      h = (h + x) % 97;
-      return ((x + j * 3 + i) % 7) < 3;
-    };
-    for (let i = 0; i < 21; i++) {
-      const row: boolean[] = [];
-      for (let j = 0; j < 21; j++) {
-        row.push(hash(i, j));
-      }
-      out.push(row);
-    }
-    return out;
-  }, [seed]);
-
-  const finder = (r: number, c: number) => (
-    <g key={`${r}-${c}`}>
-      {cells.slice(r, r + 7).map((row, i) =>
-        row.slice(c, c + 7).map((on, j) => {
-          const edge =
-            i === 0 || j === 0 || i === 6 || j === 6 || (i >= 2 && i <= 4 && j >= 2 && j <= 4);
-          return (
-            <rect
-              key={`${i}-${j}`}
-              x={c + j}
-              y={r + i}
-              width={1}
-              height={1}
-              fill={edge ? "#111827" : "white"}
-            />
-          );
-        })
-      )}
-    </g>
-  );
-
-  return (
-    <svg viewBox="0 0 21 21" className={className} shapeRendering="crispEdges">
-      <rect x={0} y={0} width={21} height={21} fill="white" />
-      {cells.map((row, i) =>
-        row.map((on, j) => {
-          const inFinder =
-            (i < 7 && (j < 7 || j > 13)) || (i > 13 && j < 7);
-          if (inFinder) return null;
-          return on ? (
-            <rect key={`${i}-${j}`} x={j} y={i} width={1} height={1} fill="#111827" />
-          ) : null;
-        })
-      )}
-      {finder(0, 0)}
-      {finder(0, 14)}
-      {finder(14, 0)}
-    </svg>
-  );
-}
-
-type BankStep = { title: string; steps: string[] };
-
-function bankSteps(method: string, t: Translate): BankStep[] {
-  const base = [
-    {
-      title: t("pay.mobileBankingTitle"),
-      steps: [
-        t("pay.bankStep1", { bank: bankPrefix(method) }),
-        t("pay.bankStep2", { bank: bankPrefix(method) }),
-        t("pay.bankStep3"),
-        t("pay.bankStep4"),
-        t("pay.bankStep5"),
-      ],
-    },
-    {
-      title: t("pay.atmTitle"),
-      steps: [
-        t("pay.atmStep1", { bank: bankPrefix(method) }),
-        t("pay.atmStep2"),
-        t("pay.atmStep3"),
-        t("pay.atmStep4"),
-      ],
-    },
-  ];
-  return base;
-}
-
-function eWalletSteps(method: string, t: Translate): string[] {
-  switch (method) {
-    case "GoPay":
-      return [t("pay.gopay1"), t("pay.gopay2"), t("pay.gopay3"), t("pay.gopay4")];
-    case "OVO":
-      return [t("pay.ovo1"), t("pay.ovo2"), t("pay.ovo3"), t("pay.ovo4")];
-    case "DANA":
-      return [t("pay.dana1"), t("pay.dana2"), t("pay.dana3"), t("pay.dana4")];
-    default:
-      return [];
-  }
+function isPaymentConfirmed(order: Pick<OrderRecord, "payment_status" | "status">) {
+  const orderStatus = String(order.status || "").toLowerCase();
+  return ["paid", "processing", "ready_to_ship", "shipped", "picked_up", "on_delivery", "delivered", "completed"].includes(orderStatus);
 }
 
 export default function PaymentPage() {
   const router = useRouter();
   const { checkoutDetail, clearCart, setCheckoutDetail } = useCart();
-  const { language, t } = useLanguage();
-  const [copied, setCopied] = useState<string | null>(null);
+  const { t } = useLanguage();
   const [timeLeft, setTimeLeft] = useState(24 * 60 * 60 * 1000);
   const [orderParam, setOrderParam] = useState("");
   const [recoveredDetail, setRecoveredDetail] = useState<CheckoutDetail | null>(null);
@@ -351,10 +184,15 @@ export default function PaymentPage() {
   const [paymentLoading, setPaymentLoading] = useState(false);
   const [paymentError, setPaymentError] = useState("");
   const [paying, setPaying] = useState(false);
+  const [payingRole, setPayingRole] = useState<"seller" | "admin" | null>(null);
+  const snapPayInProgressRef = useRef(false);
   const [payMessage, setPayMessage] = useState("");
   const [paymentRefresh, setPaymentRefresh] = useState(0);
+  const [confirmingPayment, setConfirmingPayment] = useState(false);
+  const [paymentConfirmed, setPaymentConfirmed] = useState(false);
 
   const activeOrderId = detail?.orderDbId || "";
+  const activeOrderTotal = detail?.total || 0;
 
   useEffect(() => {
     if (!activeOrderId) {
@@ -364,13 +202,42 @@ export default function PaymentPage() {
     let alive = true;
     setPaymentLoading(true);
     setPaymentError("");
-    api<PaymentInfo>("/api/payments/create", {
-      method: "POST",
-      body: JSON.stringify({ order_id: activeOrderId }),
-    })
-      .then((info) => {
-        if (alive) setPaymentInfo(info);
-      })
+    setPaymentInfo(null);
+    setPaymentConfirmed(false);
+    setConfirmingPayment(false);
+    const preparePayment = async () => {
+      const { order } = await api<{ order: OrderRecord }>(
+        `/api/orders/${encodeURIComponent(activeOrderId)}/tracking`
+      );
+      if (!alive) return;
+      if (isPaymentConfirmed(order)) {
+        setPaymentConfirmed(true);
+        setPayMessage("Pembayaran sudah terkonfirmasi. Tekan \"Sudah membayar\" untuk melacak pesanan.");
+        return;
+      }
+      try {
+        const refreshed = await api<{ order: OrderRecord }>("/api/payments/refresh", {
+          method: "POST",
+          body: JSON.stringify({ order_id: activeOrderId }),
+        });
+        if (!alive) return;
+        if (isPaymentConfirmed(refreshed.order)) {
+          setPaymentConfirmed(true);
+          setPayMessage("Pembayaran sudah terkonfirmasi. Tekan \"Sudah membayar\" untuk melacak pesanan.");
+          return;
+        }
+      } catch {
+        if (alive) {
+          setPayMessage("Status pembayaran sedang diverifikasi. Jika sudah membayar, jangan membayar ulang.");
+        }
+      }
+      const info = await api<PaymentInfo>("/api/payments/create", {
+        method: "POST",
+        body: JSON.stringify({ order_id: activeOrderId }),
+      });
+      if (alive) setPaymentInfo(info);
+    };
+    void preparePayment()
       .catch((err) => {
         if (alive) setPaymentError(err instanceof Error ? err.message : t("pay.midtransError"));
       })
@@ -380,14 +247,14 @@ export default function PaymentPage() {
     return () => {
       alive = false;
     };
-  }, [activeOrderId, paymentRefresh, t]);
+  }, [activeOrderId, activeOrderTotal, paymentRefresh, t]);
 
-  const finishPayment = (orderId: string) => {
+  const finishPayment = useCallback((orderId: string) => {
     clearCart();
     refreshLiveProducts();
     setDeclared(true);
-    router.push(`/pembayaran/berhasil?order=${encodeURIComponent(orderId)}`);
-  };
+    router.push(`/lacak/${encodeURIComponent(orderId)}`);
+  }, [clearCart, router]);
 
   const handleSimulate = async () => {
     if (!activeOrderId) return;
@@ -403,30 +270,137 @@ export default function PaymentPage() {
     }
   };
 
-  const handlePay = async () => {
-    if (!activeOrderId) return;
-    if (!paymentInfo || paymentInfo.mode === "simulation") {
-      await handleSimulate();
+  const handlePay = (role: "seller" | "admin") => {
+    const leg = paymentInfo?.payments.find((payment) => payment.role === role);
+    if (!activeOrderId || !leg?.token || snapPayInProgressRef.current) return;
+    if (!window.snap) {
+      setPaymentError("Midtrans Snap belum siap. Muat ulang halaman lalu coba kembali.");
       return;
     }
-    setPaying(true);
+
     setPaymentError("");
     setPayMessage("");
+    snapPayInProgressRef.current = true;
+    setPayingRole(role);
     try {
-      await loadSnapScript(paymentInfo.client_key || "");
-      if (!window.snap) throw new Error(t("pay.midtransUnavailable"));
-      window.snap.pay(paymentInfo.token, {
-        onSuccess: () => finishPayment(activeOrderId),
-        onPending: () => setPayMessage(t("pay.midtransPending")),
-        onError: () => setPaymentError(t("pay.midtransFailed")),
-        onClose: () => setPayMessage(t("pay.midtransClosed")),
+      window.snap.pay(leg.token, {
+        onSuccess: () => {
+          setPayingRole(null);
+          setPayMessage(`Pembayaran akun ${role} terdeteksi. Menunggu konfirmasi resmi Midtrans...`);
+          setConfirmingPayment(true);
+          void refreshPaymentStatuses({ silent: true });
+        },
+        onPending: () => {
+          setPayingRole(null);
+          setPayMessage(`Pembayaran akun ${role} sedang menunggu konfirmasi Midtrans.`);
+        },
+        onError: () => {
+          setPayingRole(null);
+          setPaymentError(`Pembayaran akun ${role} gagal diproses Midtrans.`);
+        },
+        onClose: () => {
+          snapPayInProgressRef.current = false;
+          setPayingRole(null);
+        },
       });
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : t("pay.midtransError"));
-    } finally {
-      setPaying(false);
+    } catch (error) {
+      snapPayInProgressRef.current = false;
+      setPayingRole(null);
+      setPaymentError(error instanceof Error ? error.message : "Tidak dapat membuka Midtrans Snap.");
     }
   };
+
+  const handleConfirmPaid = async () => {
+    const confirmed = await refreshPaymentStatuses();
+    if (confirmed && activeOrderId) finishPayment(activeOrderId);
+  };
+
+  const refreshPaymentStatuses = async ({ silent = false }: { silent?: boolean } = {}) => {
+    if (!activeOrderId) return false;
+    setPaymentLoading(true);
+    if (!silent) setPaymentError("");
+    try {
+      const result = await api<{ order: OrderRecord }>("/api/payments/refresh", {
+        method: "POST",
+        body: JSON.stringify({ order_id: activeOrderId }),
+      });
+      if (isPaymentConfirmed(result.order)) {
+        setPaymentConfirmed(true);
+        setConfirmingPayment(false);
+        setPaying(false);
+        setPaymentError("");
+        setPayMessage("Pembayaran sudah terkonfirmasi. Tekan \"Sudah membayar\" untuk melacak pesanan.");
+        return true;
+      }
+      if (!silent) setPaymentRefresh((value) => value + 1);
+    } catch (statusError) {
+      try {
+        const { order } = await api<{ order: OrderRecord }>(
+          `/api/orders/${encodeURIComponent(activeOrderId)}/tracking`
+        );
+        if (isPaymentConfirmed(order)) {
+          setPaymentConfirmed(true);
+          setConfirmingPayment(false);
+          setPaying(false);
+          setPaymentError("");
+          setPayMessage("Pembayaran sudah terkonfirmasi. Tekan \"Sudah membayar\" untuk melacak pesanan.");
+          return true;
+        }
+      } catch (trackingError) {
+        if (!silent) {
+          setPaymentError(
+            trackingError instanceof Error
+              ? trackingError.message
+              : statusError instanceof Error
+                ? statusError.message
+                : t("pay.midtransError")
+          );
+        }
+        return false;
+      }
+      if (!silent) {
+        setPaymentError(statusError instanceof Error ? statusError.message : t("pay.midtransError"));
+      }
+      return false;
+    } finally {
+      setPaymentLoading(false);
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    if (!confirmingPayment || !activeOrderId) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const checkStoredPayment = async () => {
+      try {
+        const { order } = await api<{ order: OrderRecord }>(
+          `/api/orders/${encodeURIComponent(activeOrderId)}/tracking`
+        );
+        if (isPaymentConfirmed(order)) {
+          setPaymentConfirmed(true);
+          setConfirmingPayment(false);
+          setPaying(false);
+          setPaymentError("");
+          setPayMessage("Pembayaran sudah terkonfirmasi. Tekan \"Sudah membayar\" untuk melacak pesanan.");
+          return;
+        }
+        setPayMessage("Pembayaran masih menunggu konfirmasi server. Jangan membayar ulang.");
+      } catch {
+        if (active) {
+          setPayMessage("Menunggu konfirmasi pembayaran dari server. Jangan membayar ulang.");
+        }
+      }
+      if (active) timer = setTimeout(() => void checkStoredPayment(), 3000);
+    };
+
+    void checkStoredPayment();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [activeOrderId, confirmingPayment, finishPayment]);
 
   if (!detail) {
     return (
@@ -473,29 +447,21 @@ export default function PaymentPage() {
     );
   }
 
-  const isBank = detail.paymentGroup === "bank";
-  const isQris = detail.paymentGroup === "qris";
-  const isEwallet = detail.paymentGroup === "ewallet";
-  const va = vaNumber(detail.orderId);
-  const code = paymentCode(detail.orderId, detail.paymentMethod);
-
   const hours = Math.floor(timeLeft / (60 * 60 * 1000));
   const minutes = Math.floor((timeLeft % (60 * 60 * 1000)) / (60 * 1000));
   const seconds = Math.floor((timeLeft % (60 * 1000)) / 1000);
   const warning = timeLeft < 2 * 60 * 60 * 1000;
-
-  const copy = async (value: string, key: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(key);
-      window.setTimeout(() => setCopied(null), 1600);
-    } catch {
-      /* abaikan */
-    }
-  };
+  const paymentMethodLabel = ["DANA", "OVO"].includes(detail.paymentMethod)
+    ? `${detail.paymentMethod} via QRIS`
+    : detail.paymentMethod;
 
   return (
     <main className="flex min-h-screen flex-col">
+      <Script
+        src="https://app.sandbox.midtrans.com/snap/snap.js"
+        data-client-key={process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY || "Mid-client-gLw8mm4XBsOI_lCP"}
+        strategy="afterInteractive"
+      />
       <Navbar />
 
       <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
@@ -559,23 +525,13 @@ export default function PaymentPage() {
               <div className="p-5">
                 <div className="flex items-center gap-3">
                   <span className="flex h-11 w-16 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-1.5">
-                    <img
-                      src={paymentLogo(detail.paymentMethod)}
-                      alt={detail.paymentMethod}
-                      className="h-full w-full object-contain"
-                    />
+                    <CreditCard className="h-6 w-6 text-brand-blue" />
                   </span>
                   <div>
                     <p className="text-sm font-semibold text-navy-900">
-                      {detail.paymentMethod}
+                      {paymentMethodLabel}
                     </p>
-                    <p className="text-xs text-slate-400">
-                      {isBank
-                        ? t("pay.virtualAccount")
-                        : isQris
-                        ? t("pay.allApps")
-                        : t("pay.digitalWallet")}
-                    </p>
+                    <p className="text-xs text-slate-400">Metode pilihan akan dibuka langsung di Midtrans</p>
                   </div>
                   <div className="ml-auto text-right">
                     <p className="text-xs text-slate-400">{t("pay.totalPaid")}</p>
@@ -598,78 +554,14 @@ export default function PaymentPage() {
               </div>
             </div>
 
-            {/* Nomor yang harus dibayar */}
             <div className="rounded-2xl border border-brand-blue/30 bg-blue-50/50 p-5 shadow-card">
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-brand-blue">
-                {isBank ? (
-                  <>
-                    <Landmark className="h-3.5 w-3.5" /> {t("pay.vaNumber")}
-                  </>
-                ) : isQris ? (
-                  <>
-                    <QrCode className="h-3.5 w-3.5" /> {t("pay.scanQr")}
-                  </>
-                ) : (
-                  <>
-                    <Smartphone className="h-3.5 w-3.5" /> {t("pay.paymentCode")}
-                  </>
-                )}
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
+                Pembayaran aman dengan Midtrans Snap
               </p>
-
-              {isBank ? (
-                <div className="mt-3 flex items-center gap-3">
-                  <span className="select-all text-xl font-bold tracking-wide text-navy-900 sm:text-2xl">
-                    {va}
-                  </span>
-                  <button
-                    onClick={() => copy(va, "va")}
-                    className="flex shrink-0 items-center gap-1 rounded-lg bg-brand-blue px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
-                  >
-                    {copied === "va" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copied === "va" ? t("pay.copied") : t("pay.copy")}
-                  </button>
-                </div>
-              ) : (
-                <div className="mt-3 flex items-center gap-4">
-                  <div className="rounded-xl bg-white p-2 shadow-sm">
-                    <QrSvg seed={detail.orderId + detail.paymentMethod} className="h-36 w-36 sm:h-44 sm:w-44" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-navy-900">
-                      {isQris ? t("pay.elektromartQr") : t("pay.qrWithMethod", { method: detail.paymentMethod })}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {t("pay.qrHint", {
-                        app: isQris ? t("pay.paymentApp") : t("pay.app"),
-                      })}
-                    </p>
-                    <button
-                      onClick={() =>
-                        copy(
-                          code,
-                          "qr"
-                        )
-                      }
-                      className="mt-3 flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-navy-900 hover:bg-slate-50"
-                    >
-                      {copied === "qr" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      {t("pay.copyCode", { code })}
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              <p className="mt-4 flex items-start gap-1.5 text-xs text-slate-500">
-                <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                {t("pay.validUntil", {
-                  date: new Date(detail.expiresAt).toLocaleString(language === "id" ? "id-ID" : "en-US", {
-                    day: "numeric",
-                    month: "long",
-                    year: "numeric",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  }),
-                })}
+              <p className="mt-2 text-sm text-slate-600">
+                Klik bayar untuk melanjutkan dengan {paymentMethodLabel}. DANA dan OVO dibayar melalui QRIS
+                menggunakan aplikasi masing-masing.
               </p>
             </div>
 
@@ -713,37 +605,104 @@ export default function PaymentPage() {
               ) : null}
 
               {payMessage ? (
-                <div className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-700">{payMessage}</div>
+                <div className={`mt-3 rounded-lg px-3 py-2 text-xs font-medium ${paymentConfirmed ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>
+                  {payMessage}
+                </div>
               ) : null}
 
-              <button
-                type="button"
-                onClick={handlePay}
-                disabled={paying || paymentLoading}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-6 py-3.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {paying ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : paymentInfo?.mode === "simulation" ? (
-                  <FlaskConical className="h-4 w-4" />
-                ) : (
-                  <ExternalLink className="h-4 w-4" />
-                )}
-                {paymentInfo?.mode === "simulation" ? t("pay.simulateButton") : t("pay.payWithMidtrans")}
-              </button>
-
-              {paymentInfo?.mode === "midtrans" && paymentInfo.redirect_url ? (
-                <a
-                  href={paymentInfo.redirect_url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 px-6 py-3 text-sm font-semibold text-navy-900 hover:bg-slate-50"
+              {paymentConfirmed ? (
+                <button
+                  type="button"
+                  onClick={() => finishPayment(activeOrderId)}
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-6 py-3.5 text-sm font-semibold text-white hover:bg-emerald-700"
                 >
-                  <ExternalLink className="h-4 w-4" /> {t("pay.openMidtrans")}
-                </a>
+                  <CheckCircle2 className="h-4 w-4" />
+                  Sudah membayar
+                </button>
               ) : null}
 
-              {detail.orderDbId ? (
+              {!paymentConfirmed && paymentInfo?.mode === "simulation" ? (
+                <button
+                  type="button"
+                  onClick={handleSimulate}
+                  disabled={paying || paymentLoading}
+                  className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-6 py-3.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {paying ? <Loader2 className="h-4 w-4 animate-spin" /> : <FlaskConical className="h-4 w-4" />}
+                  {t("pay.simulateButton")}
+                </button>
+              ) : null}
+
+              {!paymentConfirmed && paymentInfo?.mode === "midtrans" ? (
+                <div className="mt-4 space-y-3">
+                  {paymentInfo.payments.map((leg) => {
+                    const settled = ["settlement", "capture", "settled"].includes(leg.status);
+                    const isSeller = leg.role === "seller";
+                    return (
+                      <div key={leg.role} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-semibold text-navy-900">
+                              {isSeller ? "Pembayaran ke akun seller" : "Pembayaran ke akun admin"}
+                            </p>
+                            <p className="mt-0.5 text-[11px] leading-relaxed text-slate-500">
+                              {isSeller
+                                ? "Harga produk setelah dipotong biaya admin."
+                                : "Biaya admin, ongkir, asuransi, dan packing."}
+                            </p>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-bold ${
+                              settled
+                                ? "bg-emerald-100 text-emerald-700"
+                                : "bg-amber-100 text-amber-700"
+                            }`}
+                          >
+                            {settled ? "Lunas" : "Belum lunas"}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-lg font-bold text-brand-blue">{formatRupiah(leg.amount)}</p>
+                        {!settled && leg.redirect_url ? (
+                          <a
+                            href={leg.redirect_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" /> Bayar via Midtrans
+                          </a>
+                        ) : null}
+                        {!settled && !leg.redirect_url && leg.token ? (
+                          <button
+                            type="button"
+                            onClick={() => handlePay(leg.role)}
+                            disabled={Boolean(payingRole) || paymentLoading || confirmingPayment}
+                            className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            {payingRole === leg.role ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <CreditCard className="h-3.5 w-3.5" />
+                            )}
+                            Bayar dengan Midtrans
+                          </button>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmPaid()}
+                    disabled={paymentLoading || confirmingPayment}
+                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700 hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {confirmingPayment ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                    {confirmingPayment ? "Memverifikasi pembayaran..." : "Saya sudah bayar / cek status"}
+                  </button>
+                </div>
+              ) : null}
+
+              {detail.orderDbId && paymentConfirmed ? (
                 <Link
                   href={`/lacak/${detail.orderDbId}`}
                   className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 px-6 py-3 text-sm font-semibold text-navy-900 hover:bg-slate-50"
@@ -754,7 +713,7 @@ export default function PaymentPage() {
 
               <button
                 type="button"
-                onClick={() => setPaymentRefresh((value) => value + 1)}
+                onClick={() => void refreshPaymentStatuses()}
                 disabled={paymentLoading}
                 className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg px-6 py-2 text-xs font-semibold text-slate-500 hover:text-navy-900 disabled:opacity-50"
               >
@@ -773,61 +732,13 @@ export default function PaymentPage() {
             <div className="rounded-2xl border border-slate-100 bg-white shadow-card">
               <div className="border-b border-slate-100 bg-[#F4F6FA] px-5 py-3">
                 <p className="text-sm font-semibold text-navy-900">
-                  {isQris ? t("pay.instructions") : t("pay.howToPay")}
+                  Cara pembayaran
                 </p>
               </div>
-              <div className="p-5">
-                {isBank ? (
-                  <div className="space-y-4">
-                    {bankSteps(detail.paymentMethod, t).map((section, i) => (
-                      <div key={i}>
-                        <p className="text-xs font-bold uppercase tracking-wide text-brand-blue">
-                          {section.title}
-                        </p>
-                        <ol className="mt-2 space-y-2">
-                          {section.steps.map((step, j) => (
-                            <li
-                              key={j}
-                              className="flex items-start gap-2.5 text-sm text-slate-600"
-                            >
-                              <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-[10px] font-bold text-brand-blue">
-                                {j + 1}
-                              </span>
-                              {step}
-                            </li>
-                          ))}
-                        </ol>
-                      </div>
-                    ))}
-                  </div>
-                ) : isQris ? (
-                  <ol className="space-y-2.5">
-                    {[
-                      t("pay.qris1"),
-                      t("pay.qris2"),
-                      t("pay.qris3"),
-                      t("pay.qris4"),
-                    ].map((step, j) => (
-                      <li key={j} className="flex items-start gap-2.5 text-sm text-slate-600">
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-red-50 text-[10px] font-bold text-red-600">
-                          {j + 1}
-                        </span>
-                        {step}
-                      </li>
-                    ))}
-                  </ol>
-                ) : (
-                  <ol className="space-y-2.5">
-                    {eWalletSteps(detail.paymentMethod, t).map((step, j) => (
-                      <li key={j} className="flex items-start gap-2.5 text-sm text-slate-600">
-                        <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-blue-50 text-[10px] font-bold text-brand-blue">
-                          {j + 1}
-                        </span>
-                        {step}
-                      </li>
-                    ))}
-                  </ol>
-                )}
+              <div className="p-5 text-sm text-slate-600">
+                Selesaikan dua pembayaran terpisah lewat Midtrans: akun seller menerima harga produk
+                setelah biaya admin dipotong, akun admin menerima biaya admin dan ongkir. Pesanan diproses
+                setelah kedua pembayaran terkonfirmasi.
               </div>
             </div>
 
@@ -883,16 +794,12 @@ export default function PaymentPage() {
                   </p>
                   <div className="flex items-start gap-2 text-slate-500">
                     <span className="mt-0.5 flex h-9 w-12 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white p-1">
-                      <img
-                        src={paymentLogo(detail.paymentMethod)}
-                        alt={detail.paymentMethod}
-                        className="h-full w-full object-contain"
-                      />
+                      <CreditCard className="h-5 w-5 text-brand-blue" />
                     </span>
                     <div>
-                      <p className="font-medium text-navy-900">{detail.paymentMethod}</p>
+                      <p className="font-medium text-navy-900">{paymentMethodLabel}</p>
                       <p className="text-xs text-slate-400">
-                        {isBank ? t("pay.vaShort", { code: va }) : isQris ? "QRIS" : t("pay.codeShort", { code })}
+                        Dibuka langsung melalui Midtrans Snap
                       </p>
                     </div>
                   </div>

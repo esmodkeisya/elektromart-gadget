@@ -70,8 +70,8 @@ export const productImages = {
 } as const;
 
 const defaultStore: Store = {
-  name: "Jaya store",
-  location: "Jakarta",
+  name: "Toko",
+  location: "Indonesia",
   rating: 4.9,
   verified: true,
 };
@@ -105,10 +105,10 @@ const samsungS24 = {
   rating: 4.9,
   reviewCount: 342,
   soldTotal: 540,
-  location: "Jakarta",
+  location: "Indonesia",
   store: {
-    name: "Jaya store",
-    location: "Jakarta",
+    name: "Toko",
+    location: "Indonesia",
     rating: 4.9,
     verified: true,
   },
@@ -160,7 +160,7 @@ const iphone15ProMax = {
   rating: 5.0,
   reviewCount: 890,
   soldTotal: 890,
-  location: "Jakarta",
+  location: "Indonesia",
   store: defaultStore,
   reviews: [
     {
@@ -205,10 +205,10 @@ const macbookAirM3 = {
   rating: 4.9,
   reviewCount: 320,
   soldTotal: 320,
-  location: "Jakarta",
+  location: "Indonesia",
   store: {
-    name: "Jaya store",
-    location: "Jakarta",
+    name: "Toko",
+    location: "Indonesia",
     rating: 4.9,
     verified: true,
   },
@@ -255,7 +255,7 @@ const sonyXm5 = {
   rating: 4.8,
   reviewCount: 280,
   soldTotal: 280,
-  location: "Jakarta",
+  location: "Indonesia",
   store: defaultStore,
   reviews: [
     {
@@ -300,10 +300,10 @@ const ps5Slim = {
   rating: 4.9,
   reviewCount: 156,
   soldTotal: 156,
-  location: "Jakarta",
+  location: "Indonesia",
   store: {
-    name: "Jaya store",
-    location: "Jakarta",
+    name: "Toko",
+    location: "Indonesia",
     rating: 4.8,
     verified: true,
   },
@@ -350,7 +350,7 @@ const xiaomi14TPro = {
   rating: 4.7,
   reviewCount: 340,
   soldTotal: 340,
-  location: "Jakarta",
+  location: "Indonesia",
   store: defaultStore,
   reviews: [
     {
@@ -395,7 +395,7 @@ const jblCharge5 = {
   rating: 4.7,
   reviewCount: 195,
   soldTotal: 195,
-  location: "Jakarta",
+  location: "Indonesia",
   store: defaultStore,
   reviews: [
     {
@@ -456,7 +456,7 @@ const alternativeBestSellers: Product[] = [
     category: "Laptop",
     rating: 4.8,
     sold: 412,
-    location: "Jakarta",
+    location: "Indonesia",
     badge: "Original",
   },
   {
@@ -469,7 +469,7 @@ const alternativeBestSellers: Product[] = [
     category: "Kamera",
     rating: 4.9,
     sold: 275,
-    location: "Jakarta",
+    location: "Indonesia",
     badge: "Original",
   },
   {
@@ -482,7 +482,7 @@ const alternativeBestSellers: Product[] = [
     category: "Smart Watch",
     rating: 4.8,
     sold: 530,
-    location: "Jakarta",
+    location: "Indonesia",
     badge: "Original",
   },
   {
@@ -495,7 +495,7 @@ const alternativeBestSellers: Product[] = [
     category: "Aksesoris",
     rating: 4.7,
     sold: 680,
-    location: "Jakarta",
+    location: "Indonesia",
     badge: "Original",
   },
   {
@@ -508,7 +508,7 @@ const alternativeBestSellers: Product[] = [
     category: "Kabel & Charger",
     rating: 4.8,
     sold: 395,
-    location: "Jakarta",
+    location: "Indonesia",
     badge: "Original",
   },
   {
@@ -521,7 +521,7 @@ const alternativeBestSellers: Product[] = [
     category: "Gaming",
     rating: 4.9,
     sold: 460,
-    location: "Jakarta",
+    location: "Indonesia",
     badge: "Original",
   },
 ];

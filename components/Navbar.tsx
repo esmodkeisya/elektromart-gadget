@@ -20,7 +20,11 @@ import {
   LogIn,
   LogOut,
 } from "lucide-react";
-import { localAuth } from "@/lib/localAuth";
+import {
+  localAuth,
+  PROFILE_UPDATED_EVENT,
+  type ProfileUpdateData,
+} from "@/lib/localAuth";
 import { getAllProducts } from "@/lib/data";
 import { useLiveProducts } from "@/hooks/useLiveProducts";
 import { useLanguage } from "@/lib/i18n";
@@ -59,7 +63,7 @@ export default function Navbar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [userName, setUserName] = useState("");
   const [userEmail, setUserEmail] = useState("");
-  const [userRole, setUserRole] = useState<"admin" | "seller" | "buyer" | null>(null);
+  const [userRole, setUserRole] = useState<"admin" | "seller" | "buyer" | "courier" | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchError, setSearchError] = useState("");
@@ -81,34 +85,62 @@ export default function Navbar() {
 
   const isAdmin = userRole === "admin" || userEmail === "esmodkeisya@gmail.com";
   const accountHref =
-    isAdmin ? "/admin/dashboard" : userRole === "seller" ? "/seller/dashboard" : "/profil";
+    isAdmin
+      ? "/admin/dashboard"
+      : userRole === "seller"
+        ? "/seller/dashboard"
+        : userRole === "courier"
+          ? "/courier/dashboard"
+          : "/profil";
   const accountLabel =
-    userRole === "buyer" ? t("profile") : t("dashboard");
+    userRole === "buyer" || userRole === "courier" ? t("profile") : t("dashboard");
   const roleLabel =
     userRole === "seller"
       ? t("auth.seller")
       : userRole === "admin"
         ? t("auth.admin")
-        : t("profile.roleBuyer");
+        : userRole === "courier"
+          ? "Kurir"
+          : t("profile.roleBuyer");
 
   useEffect(() => {
     let mounted = true;
+    let loadVersion = 0;
     async function loadUser() {
+      const currentVersion = ++loadVersion;
       const { data } = await localAuth.auth.getUser();
-      if (!mounted || !data.user) return;
+      if (!mounted || currentVersion !== loadVersion) return;
+      if (!data.user) {
+        setUserName("");
+        setUserEmail("");
+        setUserRole(null);
+        setAvatarUrl(null);
+        return;
+      }
       const email = data.user.email ?? "";
       setUserEmail(email);
       setUserName(data.user.user_metadata?.full_name || email.split("@")[0] || t("profile"));
       const { data: profile } = await localAuth.from("profiles").select("avatar_url, full_name, role").eq("id", data.user.id).maybeSingle();
-      if (mounted) {
+      if (mounted && currentVersion === loadVersion) {
         setAvatarUrl(profile?.avatar_url ?? null);
         if (profile?.full_name) setUserName(profile.full_name);
-        setUserRole(profile?.role === "admin" || profile?.role === "seller" || profile?.role === "buyer" ? profile.role : null);
+        setUserRole(profile?.role === "admin" || profile?.role === "seller" || profile?.role === "buyer" || profile?.role === "courier" ? profile.role : null);
       }
     }
     void loadUser();
     const { data: listener } = localAuth.auth.onAuthStateChange(() => void loadUser());
-    return () => { mounted = false; listener.subscription.unsubscribe(); };
+    function handleProfileUpdated(event: Event) {
+      const profile = (event as CustomEvent<ProfileUpdateData>).detail;
+      if (profile?.full_name !== undefined) setUserName(profile.full_name || t("profile"));
+      if (profile?.avatar_url !== undefined) setAvatarUrl(profile.avatar_url);
+      if (profile?.full_name === undefined && profile?.avatar_url === undefined) void loadUser();
+    }
+    window.addEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
+    return () => {
+      mounted = false;
+      listener.subscription.unsubscribe();
+      window.removeEventListener(PROFILE_UPDATED_EVENT, handleProfileUpdated);
+    };
   }, [language, t]);
 
   useEffect(() => {

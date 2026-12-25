@@ -18,10 +18,10 @@ export default function ProductImage({
   onError,
   ...props
 }: ProductImageProps) {
-  const [currentSrc, setCurrentSrc] = useState(src);
+  const [currentSrc, setCurrentSrc] = useState(src || FALLBACK_SRC);
 
   useEffect(() => {
-    setCurrentSrc(src);
+    setCurrentSrc(src || FALLBACK_SRC);
   }, [src]);
 
   const isExternal =

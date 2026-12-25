@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2292" height="702" viewBox="0 0 382 117">
+  <rect width="382" height="117" fill="#192749"/>
+  <rect x="8" y="8" width="96" height="96" rx="25" fill="#253a73"/>
+  <g fill="#fff">
+    <rect x="31" y="27" width="7" height="22" rx="3.5"/>
+    <rect x="59" y="27" width="7" height="22" rx="3.5"/>
+    <path d="M29 45h54a5 5 0 0 1 5 5v27a7 7 0 0 1-7 7H31a7 7 0 0 1-7-7V50a5 5 0 0 1 5-5Z"/>
+  </g>
+  <path d="m57 49-11 17h9l-3 13 16-20h-10l4-10Z" fill="#253a73"/>
+  <text x="123" y="74" fill="#fff" font-family="Arial, Helvetica, sans-serif" font-size="42" font-weight="700" letter-spacing="-.5">ElektroMart</text>
+</svg>

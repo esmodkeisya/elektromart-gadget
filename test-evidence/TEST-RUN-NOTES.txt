@@ -1,0 +1,47 @@
+ElektroMart UI evidence and test scope
+Test date: 2026-12-21
+Environment: local Next.js app at http://localhost:3000 and local API at http://localhost:4000
+
+TC-AUTH-001
+Login with the demo buyer account succeeded and redirected to /beranda.
+Screenshot: TC-AUTH-001-login-success.png
+
+TC-AUTH-002
+The invalid password attempt was rejected. The browser displayed "Login gagal: Email atau password salah." and the login endpoint returned HTTP 400. The screenshot was captured after dismissing the browser alert.
+Screenshot: TC-AUTH-002-login-rejected.png
+
+TC-PROD-001
+The home page rendered product cards and product names/prices. One remote Supabase image request failed DNS resolution in this environment, so image rendering is not fully confirmed.
+Screenshot: TC-PROD-001-home-products.png
+
+TC-PROD-002
+The Smartphone category page rendered and listed four matching products.
+Screenshot: TC-PROD-002-smartphone-category.png
+
+TC-CART-001
+Samsung Galaxy S24 Ultra was added to the cart. The cart showed one item and its subtotal. This was a browser-local cart test; no order was placed.
+Screenshot: TC-CART-001-product-added.png
+
+TC-CART-002
+The test item was cleared, after which the cart displayed "Keranjang Masih Kosong".
+Screenshot: TC-CART-002-empty-cart.png
+
+TC-PAY-001
+Not run end-to-end. The payment policy test verifies dual-account amount calculation, but no real Snap transactions were created. An end-to-end test requires a prepared order and configured Midtrans Sandbox accounts.
+Policy output: VERIFY-PAYMENT.txt
+
+TC-PAY-002
+The payment-policy unit checks cover valid/invalid signatures and matching/mismatching amounts (11/11 checks passed). The HTTP notification endpoint was not tested against a persisted order.
+Policy output: VERIFY-PAYMENT.txt
+
+TC-PAY-003
+Not run end-to-end with a Sandbox transaction. The project README notes that localhost cannot receive Midtrans callbacks and that payment status can be synchronized with POST /api/payments/refresh.
+
+TC-ORD-001
+Not run: no order/tracking fixture was available in the local database during the finance verification.
+
+TC-ORD-002
+Not run: no seller order fixture was available to transition to READY_TO_SHIP.
+
+TC-AUTH-003B
+Not run end-to-end. No evidence of email delivery or a configured email service was available in the local test setup; this is not recorded as a feature failure.

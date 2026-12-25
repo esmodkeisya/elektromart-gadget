@@ -1,0 +1,17 @@
+
+> elektromart-api@1.0.0 verify:payment
+> node scripts/verify-payment-policy.cjs
+
+PASS  P1  Default tetap sandbox tetapi simulasi nonaktif tanpa persetujuan eksplisit
+PASS  P2  Flag produksi mengunci Snap live dan mematikan simulasi
+PASS  P3  Signature Midtrans yang benar diterima
+PASS  P4  Signature kosong, salah, malformed, atau tanpa key ditolak
+PASS  P5  Nominal notifikasi harus sama dengan total pesanan
+PASS  P6  Pembayaran seller bersih dan porsi admin menjumlah ke total order
+PASS  P7  Nominal seller dibatasi total order dan fee lama memakai fallback
+PASS  P8  Refund dan chargeback dikenali sebagai pembalikan dana
+PASS  P9  Notifikasi pending terlambat tidak menurunkan settlement atau refund
+PASS  P10  Metode checkout membatasi Snap ke channel yang sesuai
+PASS  P11  QRIS dan metode yang memakai QRIS dibatasi maksimal Rp10.000.000
+
+11/11 pemeriksaan kebijakan pembayaran lulus.
